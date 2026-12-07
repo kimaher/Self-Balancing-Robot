@@ -1,0 +1,3 @@
+matplotlib>=3.5
+# optional, only for simulator/lqr_design.py:
+# scipy

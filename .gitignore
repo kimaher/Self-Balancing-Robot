@@ -1,0 +1,6 @@
+simulator/build/
+__pycache__/
+*.pyc
+# STM32CubeIDE build output
+Debug/
+Release/

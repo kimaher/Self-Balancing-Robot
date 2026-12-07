@@ -1,0 +1,117 @@
+// C API around BalanceController so the Python simulator can drive it via
+// ctypes. Built with firmware/core/*.cpp into a shared library by build.py.
+#include <stdint.h>
+
+#include "../core/balance_controller.h"
+#include "../core/config.h"
+
+#if defined(_WIN32)
+#define SIM_API extern "C" __declspec(dllexport)
+#else
+#define SIM_API extern "C" __attribute__((visibility("default")))
+#endif
+
+// Holds whatever Python last wrote and records the motor command.
+class SimHardware : public RobotHardware {
+public:
+    ImuData imu = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+    bool imuOk = true;
+    EncoderData encoders = {0, 0};
+    float leftPwm = 0.0f;
+    float rightPwm = 0.0f;
+
+    bool readImu(ImuData& out) override {
+        out = imu;
+        return imuOk;
+    }
+
+    EncoderData readEncoders() override { return encoders; }
+
+    void setMotorPwm(float left, float right) override {
+        leftPwm = left;
+        rightPwm = right;
+    }
+};
+
+static SimHardware g_hardware;
+static BalanceController g_controller;
+
+struct SimConstants {
+    float loopDt;
+    float encoderCountsPerRev;
+    float wheelRadiusM;
+    float maxTiltDeg;
+};
+
+SIM_API void sim_get_constants(SimConstants* out) {
+    out->loopDt = config::DT;
+    out->encoderCountsPerRev = config::ENCODER_COUNTS_PER_REV;
+    out->wheelRadiusM = config::WHEEL_RADIUS_M;
+    out->maxTiltDeg = config::MAX_TILT_DEG;
+}
+
+// Fresh controller with the default gains from config.h.
+SIM_API void sim_init(void) {
+    g_hardware = SimHardware();
+    g_controller = BalanceController();
+}
+
+// Restart (recalibrate) but keep the current gains.
+SIM_API void sim_reset(void) {
+    g_hardware = SimHardware();
+    g_controller.reset();
+}
+
+SIM_API void sim_set_imu(float ax, float ay, float az, float gx, float gy, float gz) {
+    g_hardware.imu = ImuData{ax, ay, az, gx, gy, gz};
+}
+
+// ok = 0 simulates an IMU read failure.
+SIM_API void sim_set_imu_ok(int32_t ok) {
+    g_hardware.imuOk = (ok != 0);
+}
+
+SIM_API void sim_set_encoders(int32_t left, int32_t right) {
+    g_hardware.encoders = EncoderData{left, right};
+}
+
+SIM_API void sim_step(void) {
+    g_controller.step(g_hardware);
+}
+
+SIM_API void sim_get_motor_pwm(float* left, float* right) {
+    *left = g_hardware.leftPwm;
+    *right = g_hardware.rightPwm;
+}
+
+SIM_API void sim_get_telemetry(ControllerTelemetry* out) {
+    *out = g_controller.telemetry();
+}
+
+SIM_API void sim_set_angle_gains(float kp, float ki, float kd) {
+    g_controller.setAngleGains(PidGains{kp, ki, kd});
+}
+
+SIM_API void sim_set_speed_gains(float kp, float ki, float kd) {
+    g_controller.setSpeedGains(PidGains{kp, ki, kd});
+}
+
+SIM_API void sim_get_angle_gains(PidGains* out) {
+    *out = g_controller.angleGains();
+}
+
+SIM_API void sim_get_speed_gains(PidGains* out) {
+    *out = g_controller.speedGains();
+}
+
+SIM_API void sim_set_filter_alpha(float alpha) {
+    g_controller.setFilterAlpha(alpha);
+}
+
+SIM_API float sim_get_filter_alpha(void) {
+    return g_controller.filterAlpha();
+}
+
+SIM_API void sim_set_target_speed(float speedMps) {
+    g_controller.setTargetSpeed(speedMps);
+}
