@@ -45,18 +45,18 @@ void Pid::reset() {
 }
 
 float Pid::update(float error, float errorRate, float dt) {
-    const float pTerm = gains_.kp * error;
+    const float pTerm = gains_.kp * error; // proportional term.
 
     // Accumulate ki*error*dt (not error*dt) so retuning ki doesn't step the output.
     integralTerm_ += gains_.ki * error * dt;
-    integralTerm_ = clampSymmetric(integralTerm_, integralLimit_);
+    integralTerm_ = clampSymmetric(integralTerm_, integralLimit_); // do not let the integral term exceed the limit.
 
     const float dTerm = gains_.kd * errorRate;
 
     return clampSymmetric(pTerm + integralTerm_ + dTerm, outputLimit_);
 }
 
-float Pid::update(float error, float dt) {
+float Pid::update(float error, float dt) { // this functions purpose is to just estimate the error rate then return the update function with the estimated error rate.
     // No rate on the first call after reset, to avoid a derivative kick.
     float errorRate = 0.0f;
     if (hasPreviousError_) {

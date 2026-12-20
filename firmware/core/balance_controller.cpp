@@ -55,16 +55,16 @@ void BalanceController::step(RobotHardware& hw) {
         }
         return;
     }
-    const EncoderData encoders = hw.readEncoders();
+    const EncoderData encoders = hw.readEncoders(); // running total of wheel encoder counts since power-up.
 
     if (state_ == ControllerState::Calibrating) {
         stepCalibrating(imu, hw);
         return;
     }
 
-    gyroRateDps_ = imu.gyroY_dps - gyroBiasDps_;
-    accelAngleDeg_ = accelPitchDeg(imu.accelX_g, imu.accelZ_g);
-    angleDeg_ = filter_.update(accelAngleDeg_, gyroRateDps_, config::DT);
+    gyroRateDps_ = imu.gyroY_dps - gyroBiasDps_; // the gyro rate (deg/s) minus the bias (deg/s) gives the true rate (deg/s)
+    accelAngleDeg_ = accelPitchDeg(imu.accelX_g, imu.accelZ_g); // the accelerometer pitch angle (deg) is calculated from the accelerometer readings in g's. The angle the robot is leaning.
+    angleDeg_ = filter_.update(accelAngleDeg_, gyroRateDps_, config::DT); // takes combined estimate of gyro and accelerometer to get the best estimate of the angle the robot is leaning.
 
     switch (state_) {
         case ControllerState::WaitingForUpright:
@@ -83,13 +83,14 @@ void BalanceController::step(RobotHardware& hw) {
 void BalanceController::stepCalibrating(const ImuData& imu, RobotHardware& hw) {
     stopMotors(hw);
 
-    gyroSumDps_ += imu.gyroY_dps;
-    accelSumDeg_ += accelPitchDeg(imu.accelX_g, imu.accelZ_g);
+    gyroSumDps_ += imu.gyroY_dps; // adds up the gyro rate (deg/s) to the sum of gyro rates for calibration. The true rate is 0, so the average of this sum will be the bias.
+    accelSumDeg_ += accelPitchDeg(imu.accelX_g, imu.accelZ_g); // adds up the accelerometer pitch angle (deg) to the sum of angles for calibration. The true angle is 0, so the average of this sum will be the bias.
     calibrationSamples_++;
 
     if (calibrationSamples_ >= config::GYRO_CAL_SAMPLES) {
         const float n = static_cast<float>(calibrationSamples_);
-        gyroBiasDps_ = gyroSumDps_ / n;
+        gyroBiasDps_ = gyroSumDps_ / n; // the average of the gyro rate sum is the bias (deg/s)
+        // The filter is initialized to the average of the accelerometer angle sum.
         filter_.reset(accelSumDeg_ / n);
 
         state_ = ControllerState::WaitingForUpright;
@@ -115,7 +116,7 @@ void BalanceController::stepWaitingForUpright(const EncoderData& encoders,
 
 void BalanceController::stepBalancing(const EncoderData& encoders, RobotHardware& hw) {
     // Past MAX_TILT_DEG it can't recover: cut the motors.
-    if (fabsf(angleDeg_) > config::MAX_TILT_DEG) {
+    if (fabsf(angleDeg_) > config::MAX_TILT_DEG) { // if robot falls over then cut the engines.
         stopMotors(hw);
         state_ = ControllerState::WaitingForUpright;
         uprightTicks_ = 0;
@@ -129,7 +130,7 @@ void BalanceController::stepBalancing(const EncoderData& encoders, RobotHardware
     tickCounter_++;
     if (tickCounter_ >= config::SPEED_LOOP_DIVIDER) {
         tickCounter_ = 0;
-        wheelSpeedMps_ = measureWheelSpeed(encoders);
+        wheelSpeedMps_ = measureWheelSpeed(encoders); // the estimated current speed of the robot (m/s) is calculated from the encoder counts and the angle change since the last speed loop update.
         const float speedError = targetSpeedMps_ - wheelSpeedMps_;
         targetAngleDeg_ = speedPid_.update(speedError, config::SPEED_LOOP_DT);
     }

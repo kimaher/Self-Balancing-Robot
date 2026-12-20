@@ -8,7 +8,7 @@ from robot_lib import STATE_BALANCING, RobotController
 
 
 class Simulation:
-    def __init__(self, seed=None, initial_tilt_deg=2.0):
+    def __init__(self, seed=None, initial_tilt_deg=0.0):
         self.controller = RobotController()
         self.dt = self.controller.dt
         # Physics uses the robot's real specs, independent of config.h.

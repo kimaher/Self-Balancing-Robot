@@ -26,7 +26,7 @@ constexpr float RESTART_TILT_DEG = 5.0f;        // re-arm once held within this.
 constexpr uint32_t RESTART_HOLD_TICKS = 100;    // ...for 0.5 s
 
 // ---- Mechanics ----
-constexpr float WHEEL_RADIUS_M = 0.0325f;  // 65 mm wheel (assumed, measure)
+constexpr float WHEEL_RADIUS_M = 0.0335f;  // 65 mm wheel (assumed, measure)
 
 // 11-line encoder x4 quadrature x 30:1 gearbox = 1320 counts per wheel rev.
 constexpr float ENCODER_COUNTS_PER_REV = 11.0f * 4.0f * 30.0f;
@@ -46,7 +46,7 @@ constexpr float SPEED_INTEGRAL_LIMIT = 6.0f;  // deg
 // Kd above ~0.005 makes the duty chatter at 100 Hz (loop-rate limit).
 constexpr float ANGLE_KP = 0.18f;
 constexpr float ANGLE_KI = 0.0f;
-constexpr float ANGLE_KD = 0.0035f;
+constexpr float ANGLE_KD = 0.006f;
 
 // Speed loop: m/s -> target tilt in deg. The I term acts on position error.
 constexpr float SPEED_KP = 20.0f;

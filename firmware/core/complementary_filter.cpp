@@ -25,7 +25,7 @@ float ComplementaryFilter::alpha() const {
 
 float ComplementaryFilter::update(float accelAngleDeg, float gyroRateDps, float dt) {
     const float gyroAngleDeg = angleDeg_ + gyroRateDps * dt;
-    angleDeg_ = alpha_ * gyroAngleDeg + (1.0f - alpha_) * accelAngleDeg;
+    angleDeg_ = alpha_ * gyroAngleDeg + (1.0f - alpha_) * accelAngleDeg; // first term is the lean angle estimate from the gyro, second term is the lean angle estimate from the accelerometer. The alpha value determines how much weight is given to each estimate.
     return angleDeg_;
 }
 
