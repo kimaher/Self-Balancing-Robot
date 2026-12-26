@@ -18,27 +18,32 @@ G = 9.81
 @dataclass
 class RobotParams:
     """Yahboom balance car: 942 g, 194 x 84 x 140 mm, 520 motors (1:30,
-    ~333 rpm @ 12 V), 11-line Hall encoders. GUESS = not in the spec sheet,
-    measure on the real robot."""
+    ~333 rpm @ 12 V), 11-line Hall encoders. The rest of the values were 
+    guessed or measured from the real robot."""
     body_mass: float = 0.84        # everything except wheels, incl. motors [kg]
     wheel_mass: float = 0.10       # both wheels [kg] (GUESS)
 
-    wheel_radius: float = 0.0325   # [m] (GUESS)
+    wheel_radius: float = 0.0335   # [m]
     body_height: float = 0.107     # axle to top [m]
-    com_height: float = 0.045      # axle to body CoM [m] (GUESS, gains are sensitive to it)
-    body_inertia: float = 0.0013   # about CoM [kg m^2]
+    com_height: float = 0.035      # axle to body CoM [m]
+    body_inertia: float = 0.00103   # about CoM [kg m^2]
     wheel_inertia: float = 5e-5    # both wheels [kg m^2]
+    # Both motors' spinning rotors, as felt at the wheels: real inertia * 30^2 gears.
+    # From the 69 ms spin-up time in firmware/yahboom/tests/spinup_test.c.
+    rotor_inertia: float = 0.0019  # [kg m^2]
 
     # Per motor, at the wheel: torque = stall * duty - (stall / no_load) * speed
-    stall_torque: float = 0.45     # [N m] (GUESS)
-    no_load_speed: float = 34.9    # 333 rpm [rad/s]
+    # spinup_test.c: speed rises in a straight line from 0 at 1440 counts, as if the
+    # motor got (2 * counts/2880 - 1) of full voltage. Duty 1 = 2600 counts = 0.81 of it.
+    stall_torque: float = 0.38     # 0.81 * the motor's listed 0.47 [N m] (not measured)
+    no_load_speed: float = 30.0    # gives about the measured 28 with friction [rad/s]
     friction: float = 0.002        # viscous [N m s/rad]
 
     # Kept separate from config.h on purpose so a mismatch shows up in tests.
     encoder_lines: int = 11
     gear_ratio: int = 30
 
-    imu_height: float = 0.04       # above axle [m] (GUESS)
+    imu_height: float = 0.07       # above axle [m]
     push_height: float = 0.09      # where disturbances are applied [m]
     fallen_angle_deg: float = 80.0
 
@@ -78,6 +83,9 @@ class RobotPhysics:
 
           [ m_total        M L cos(th) ] [x_ddot ]   [ tau/r + M L sin(th) th_dot^2 + F        ]
           [ M L cos(th)    I_b + M L^2 ] [th_ddot] = [ M g L sin(th) - tau + F h_push cos(th) ]
+
+        The rotors (inertia J) turn with the wheel relative to the body, at
+        x_dot/r - th_dot. That adds J/r^2, -J/r, -J/r and J to the left matrix.
         """
         p = self.p
         M, L, r = p.body_mass, p.com_height, p.wheel_radius
@@ -85,10 +93,11 @@ class RobotPhysics:
         tau = self.motor_torque(duty, alpha_dot)
 
         s, c = math.sin(theta), math.cos(theta)
-        a11 = p.wheel_mass + p.wheel_inertia / r**2 + M
-        a12 = M * L * c
-        a21 = M * L * c
-        a22 = p.body_inertia + M * L**2
+        J = p.rotor_inertia
+        a11 = p.wheel_mass + p.wheel_inertia / r**2 + M + J / r**2
+        a12 = M * L * c - J / r
+        a21 = M * L * c - J / r
+        a22 = p.body_inertia + M * L**2 + J
         b1 = tau / r + M * L * s * theta_dot**2 + push_force
         b2 = M * G * L * s - tau + push_force * p.push_height * c
 

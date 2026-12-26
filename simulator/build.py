@@ -1,5 +1,6 @@
 """
-Compile firmware/core + the sim bridge into simulator/build/robot_core.{dll,so,dylib}.
+Compile firmware/core + the sim bridge into simulator/build/robot_core.{dll,so,dylib},
+and firmware/core + batch_sim.cpp into batch_sim.{dll,so,dylib} (fast rollouts for training).
 
 Uses g++/clang++ if available, otherwise MSVC (found via vswhere) on Windows.
 Built with -fno-exceptions -fno-rtti to match the embedded build.
@@ -18,32 +19,38 @@ CORE_DIR = ROOT / "firmware" / "core"
 SIM_DIR = ROOT / "firmware" / "sim"
 BUILD_DIR = Path(__file__).resolve().parent / "build"
 
-SOURCES = sorted(CORE_DIR.glob("*.cpp")) + [SIM_DIR / "sim_bridge.cpp"]
+CORE_SOURCES = sorted(CORE_DIR.glob("*.cpp"))
+# library name -> its entry-point file
+LIBRARIES = {"robot_core": "sim_bridge.cpp", "batch_sim": "batch_sim.cpp"}
 HEADERS = sorted(CORE_DIR.glob("*.h"))
 
 
-def library_path() -> Path:
+def sources(name: str) -> list[Path]:
+    return CORE_SOURCES + [SIM_DIR / LIBRARIES[name]]
+
+
+def library_path(name: str = "robot_core") -> Path:
     system = platform.system()
     ext = {"Windows": ".dll", "Darwin": ".dylib"}.get(system, ".so")
-    return BUILD_DIR / f"robot_core{ext}"
+    return BUILD_DIR / f"{name}{ext}"
 
 
-def needs_rebuild() -> bool:
-    lib = library_path()
+def needs_rebuild(name: str = "robot_core") -> bool:
+    lib = library_path(name)
     if not lib.exists():
         return True
     lib_time = lib.stat().st_mtime
-    return any(src.stat().st_mtime > lib_time for src in SOURCES + HEADERS)
+    return any(src.stat().st_mtime > lib_time for src in sources(name) + HEADERS)
 
 
-def build_with_gcc_like(compiler: str) -> None:
+def build_with_gcc_like(compiler: str, name: str) -> None:
     cmd = [
         compiler,
         "-std=c++17", "-O2", "-shared", "-fPIC",
         "-fno-exceptions", "-fno-rtti",
         "-Wall", "-Wextra", "-Wpedantic",
-        "-o", str(library_path()),
-        *[str(s) for s in SOURCES],
+        "-o", str(library_path(name)),
+        *[str(s) for s in sources(name)],
     ]
     if platform.system() == "Windows":
         cmd.insert(1, "-static")  # avoid needing MinGW runtime DLLs on PATH
@@ -70,12 +77,12 @@ def find_msvc_vcvars() -> Path | None:
     return None
 
 
-def build_with_msvc(vcvars: Path) -> None:
-    sources = " ".join(f'"{s}"' for s in SOURCES)
+def build_with_msvc(vcvars: Path, name: str) -> None:
+    source_args = " ".join(f'"{s}"' for s in sources(name))
     cl_cmd = (
         "cl /nologo /std:c++17 /O2 /LD /W4 "
         "/EHs-c- /GR- /D_HAS_EXCEPTIONS=0 "
-        f'/Fo"{BUILD_DIR}\\\\" /Fe"{library_path()}" {sources}'
+        f'/Fo"{BUILD_DIR}\\\\" /Fe"{library_path(name)}" {source_args}'
     )
     # vcvars only affects its own shell, so run both in one batch file.
     bat = BUILD_DIR / "_build_msvc.bat"
@@ -84,12 +91,12 @@ def build_with_msvc(vcvars: Path) -> None:
     subprocess.run(["cmd", "/c", str(bat)], check=True)
 
 
-def build() -> Path:
+def build(name: str = "robot_core") -> Path:
     BUILD_DIR.mkdir(exist_ok=True)
 
     for compiler in ("g++", "clang++"):
         if shutil.which(compiler):
-            build_with_gcc_like(compiler)
+            build_with_gcc_like(compiler, name)
             break
     else:
         vcvars = find_msvc_vcvars() if platform.system() == "Windows" else None
@@ -100,11 +107,12 @@ def build() -> Path:
                 "  Linux:   sudo apt install g++\n"
                 "  macOS:   xcode-select --install"
             )
-        build_with_msvc(vcvars)
+        build_with_msvc(vcvars, name)
 
-    print(f"Built {library_path()}")
-    return library_path()
+    print(f"Built {library_path(name)}")
+    return library_path(name)
 
 
 if __name__ == "__main__":
-    build()
+    for library in LIBRARIES:
+        build(library)

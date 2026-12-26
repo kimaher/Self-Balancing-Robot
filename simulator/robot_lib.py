@@ -89,6 +89,7 @@ class RobotController:
             "sim_set_filter_alpha": ([f], None),
             "sim_get_filter_alpha": ([], f),
             "sim_set_target_speed": ([f], None),
+            "sim_network_gains":    ([f, f, ctypes.POINTER(PidGains), ctypes.POINTER(PidGains)], i32),
         }
         for name, (argtypes, restype) in signatures.items():
             func = getattr(lib, name)
@@ -142,3 +143,11 @@ class RobotController:
 
     def set_target_speed(self, speed_mps):
         self._lib.sim_set_target_speed(speed_mps)
+
+    def network_gains(self, a, b):
+        """Firmware gain network: (angle Gains, speed Gains), or None if it
+        rejects (a, b). Does not apply them."""
+        angle, speed = PidGains(), PidGains()
+        if not self._lib.sim_network_gains(a, b, ctypes.byref(angle), ctypes.byref(speed)):
+            return None
+        return Gains(angle.kp, angle.ki, angle.kd), Gains(speed.kp, speed.ki, speed.kd)

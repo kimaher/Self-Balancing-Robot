@@ -52,8 +52,8 @@ constexpr float UP_SIGN = 1.0f;
 // ---- Motors ----
 // Yahboom adds 1300 counts to any nonzero command to get past the motor
 // deadband (their MOTOR_IGNORE_PULSE) and clamps at 2600 (period is 2880).
-// Duty 0..1 maps onto 1300..2600.
-constexpr float PWM_DEADBAND = 1300.0f;
+// Duty 0..1 maps onto PWM_DEADBAND..PWM_MAX.
+constexpr float PWM_DEADBAND = 1400.0f;  // measured with tests/motor_test.c: wheels start at 1370-1420
 constexpr float PWM_MAX = 2600.0f;
 
 // ---- Safety (on top of the controller's own pitch cutoff) ----

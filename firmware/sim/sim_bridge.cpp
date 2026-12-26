@@ -4,6 +4,7 @@
 
 #include "../core/balance_controller.h"
 #include "../core/config.h"
+#include "../core/gain_network.h"
 
 #if defined(_WIN32)
 #define SIM_API extern "C" __declspec(dllexport)
@@ -114,4 +115,15 @@ SIM_API float sim_get_filter_alpha(void) {
 
 SIM_API void sim_set_target_speed(float speedMps) {
     g_controller.setTargetSpeed(speedMps);
+}
+
+// The firmware's gain network. Returns 0 if it rejects (a, b).
+SIM_API int32_t sim_network_gains(float a, float b, PidGains* angle, PidGains* speed) {
+    CascadeGains gains;
+    if (!networkGains(a, b, gains)) {
+        return 0;
+    }
+    *angle = gains.angle;
+    *speed = gains.speed;
+    return 1;
 }

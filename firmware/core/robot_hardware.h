@@ -33,5 +33,5 @@ public:
     virtual void setMotorPwm(float left, float right) = 0;
 
 protected:
-    ~RobotHardware() {}  // no heap deletion through the base class
+    ~RobotHardware() {}  // you can use hardware through this class but you cannot delete it through this class.
 };
