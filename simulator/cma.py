@@ -54,7 +54,9 @@ class CMA:
         self.covariance = np.eye(n)         # starts as a round cloud
 
     def ask(self):
-        """New guesses, one per row."""
+        """New guesses, one per row. returns 10 points in search space(4D), 
+        each point is drawn randomely from a multivariate normal distribution 
+        with mean=self.mean and covariance=self.sigma^2 * self.covariance."""
         # Split the cloud's shape into directions and how far it stretches along each.
         variances, self.directions = np.linalg.eigh(self.covariance)
         self.stretch = np.sqrt(np.maximum(variances, 1e-20))

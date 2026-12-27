@@ -65,8 +65,8 @@ def search_best_gains(payloads, runs=32, generations=25, population=10):
     lowest = np.log(gn.GAIN_LOW)
     highest = np.log(gn.GAIN_HIGH)
     searches = []
-    for lqr_gains in lqr_table()(ab):
-        searches.append(CMA(np.log(lqr_gains), 0.25, population, rng))
+    for lqr_gains in lqr_table()(ab): # loops through each payload's 4 gains, to get a starting point for the search.
+        searches.append(CMA(np.log(lqr_gains), 0.25, population, rng)) # array of len(payloads) of CMA objects, each with a mean of the log of the LQR gains for that payload.
 
     for _ in range(generations):
         tasks = make_tasks(rng, TRAIN, payloads, runs, random_fraction=RANDOM_FRACTION)
@@ -89,7 +89,7 @@ def search_best_gains(payloads, runs=32, generations=25, population=10):
             costs[:, c] += np.log(training_costs(tasks, np.array(gains)))
 
         for p in range(len(payloads)):
-            searches[p].tell(costs[p])
+            searches[p].tell(costs[p]) # updates the mean and covariance of the CMA object for payload p based on the costs of its candidates.
 
     best_gains = []
     for search in searches:
