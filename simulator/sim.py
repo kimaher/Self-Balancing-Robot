@@ -2,6 +2,7 @@
 Interactive simulator running the firmware's C++ controller.
 
     python sim.py                 # interactive window
+    python sim.py --mass 1.55 --height 0.30   # with a payload on top [kg, m]
     python sim.py --gif demo.gif  # record a scripted demo
 
 Controls: Push buttons or Left/Right keys push, Reset or R restarts,
@@ -18,6 +19,8 @@ from matplotlib.animation import FuncAnimation, PillowWriter
 from matplotlib.patches import Circle, Polygon
 from matplotlib.widgets import Button, CheckButtons, Slider
 
+from batch_sim import add_payload
+from physics import RobotPhysics
 from robot_lib import STATE_NAMES
 from simulation import Simulation
 
@@ -31,8 +34,12 @@ for key, name in (("left", "keymap.back"), ("right", "keymap.forward"), ("r", "k
 
 
 class SimulatorApp:
-    def __init__(self):
+    def __init__(self, payload_mass=0.0, payload_height=0.0):
         self.sim = Simulation()
+        self.payload_height = payload_height
+        self.sim.params = add_payload(self.sim.params, payload_mass, payload_height)
+        self.sim.physics = RobotPhysics(self.sim.params)
+        self.sim.reset()
         self.ctrl = self.sim.controller
         n = int(HISTORY_SECONDS / self.sim.dt)
         self.history = {k: deque(maxlen=n) for k in
@@ -50,7 +57,7 @@ class SimulatorApp:
         # --- Side view of the robot ---
         ax = self.fig.add_axes([0.04, 0.40, 0.44, 0.56])
         ax.set_aspect("equal")
-        ax.set_ylim(-0.03, 0.30)
+        ax.set_ylim(-0.03, max(0.30, 0.18 + self.payload_height))
         ax.set_yticks([])
         ax.set_xlabel("position [m]")
         ax.set_title("Side view")
@@ -61,6 +68,8 @@ class SimulatorApp:
         self.spoke, = ax.plot([], [], color="w", lw=2)
         self.body = Polygon([[0, 0]] * 4, closed=True, fc="#4C8BF5", ec="k", alpha=0.9)
         self.com, = ax.plot([], [], "o", color="orange", ms=6)
+        self.payload = Polygon([[0, 0]] * 4, closed=True, fc="0.6", ec="k", alpha=0.9)
+        ax.add_patch(self.payload)
         ax.add_patch(self.body)
         ax.add_patch(self.wheel)
         self.push_arrow = ax.annotate("", xy=(0, 0), xytext=(0, 0),
@@ -228,6 +237,9 @@ class SimulatorApp:
         w = 0.025
         self.body.set_xy([body_point(-w, 0), body_point(w, 0),
                           body_point(w, p.body_height), body_point(-w, p.body_height)])
+        top = p.body_height + self.payload_height
+        self.payload.set_xy([body_point(-w, p.body_height), body_point(w, p.body_height),
+                             body_point(w, top), body_point(-w, top)])
         self.com.set_data(*[[c] for c in body_point(0, p.com_height)])
 
         if self.sim.push_time_left > 0 and not self.sim.held:
@@ -300,11 +312,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--gif", help="record a scripted demo to this GIF file and exit")
+    parser.add_argument("--mass", type=float, default=0.0, help="payload mass [kg]")
+    parser.add_argument("--height", type=float, default=0.0, help="payload height [m]")
     args = parser.parse_args()
 
     if args.gif:
         plt.switch_backend("Agg")  # draw off-screen (must happen before the figure exists)
-    app = SimulatorApp()
+    app = SimulatorApp(args.mass, args.height)
     if args.gif:
         app.record_gif(args.gif)
     else:

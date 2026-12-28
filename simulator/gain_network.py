@@ -18,10 +18,11 @@ PARAMETERS = (INPUTS + 1) * HIDDEN + (HIDDEN + 1) * OUTPUTS  # 60
 
 #                    angle_kp  angle_kd  speed_kp  speed_ki
 GAIN_LOW = np.array([0.05,     0.0005,   4.0,      1.0])
-GAIN_HIGH = np.array([0.60,    0.0200,   45.0,     30.0])
-# Trained (a, b) range: payloads 0..0.6 kg on randomised robots.
-AB_LOW = np.array([90.0, -1700.0])
-AB_HIGH = np.array([400.0, -200.0])
+GAIN_HIGH = np.array([0.60,    0.0300,   45.0,     30.0])
+# Trained (a, b) range: payloads 0..1.6 kg on randomised robots.
+# Changing it means retraining: saved weights only fit the range they were trained with.
+AB_LOW = np.array([40.0, -250.0])
+AB_HIGH = np.array([140.0, -20.0])
 
 SAVED = Path(__file__).resolve().parent / "gain_network.npz"
 WEIGHTS_HEADER = (Path(__file__).resolve().parent.parent

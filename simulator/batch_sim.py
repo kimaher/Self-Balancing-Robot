@@ -20,8 +20,8 @@ from physics import NoiseParams, RobotParams, RobotPhysics
 PLANT_FIELDS = ("body_mass", "wheel_mass", "wheel_radius", "com_height", "body_inertia",
                 "wheel_inertia", "rotor_inertia", "stall_torque", "no_load_speed", "friction", "imu_height",
                 "push_height", "imu_mount_offset_deg", "accel_noise_g", "gyro_noise_dps",
-                "gyro_bias_max_dps", "gyro_bias_walk_dps", "delay_fraction", "coulomb_torque",
-                "motor_lag", "imu_lag")
+                "gyro_bias_max_dps", "gyro_bias_walk_dps", "coulomb_torque",
+                "motor_delay", "imu_lag")
 SCENARIO_FIELDS = ("seed", "initial_tilt_deg", "push1_time", "push1_force", "push2_time",
                    "push2_force", "push_duration", "duration", "target_speed")
 GAIN_FIELDS = ("angle_kp", "angle_kd", "speed_kp", "speed_ki")

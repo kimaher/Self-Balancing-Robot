@@ -10,6 +10,7 @@ Train the (a, b) -> gains network in the full nonlinear, noisy simulator.
             cost on fresh payloads, robots and noise every generation.
 4. lqr    : the rival gets the same treatment: its Q/R weights are tuned on
             the same score, so the network isn't just beating a badly tuned LQR.
+5. fixed  : the best single set of gains for all payloads, tuned the same way.
 
 A quarter of the runs are exactly physics.py; the rest use a randomised robot
 (motor, CoM, IMU angle, motor and IMU lag, actuation delay, dry friction).
@@ -25,10 +26,10 @@ from scipy.optimize import least_squares
 
 import gain_network as gn
 from cma import CMA
-from gain_tasks import (TRAIN, VALIDATION, GainTable, average_per_payload, geometric_mean,
+from gain_tasks import (TRAIN, VALIDATION, FixedGains, GainTable, average_per_payload, geometric_mean,
                         lqr_table, make_tasks, payload_costs, rng_for, sample_payloads,
                         simulate)
-from batch_sim import LQR_WEIGHTS, add_payload, plant_ab
+from batch_sim import LQR_WEIGHTS, add_payload, lqr_gains, plant_ab
 from physics import RobotParams
 
 RANDOM_FRACTION = 0.75
@@ -178,6 +179,11 @@ def tuned_lqr_table(x):
     return lqr_table(lqr_weights(x))
 
 
+def one_gain_set(log_gains):
+    """Fixed gains from 4 log-gains, kept inside the same limits as the network's."""
+    return FixedGains(np.clip(np.exp(log_gains), gn.GAIN_LOW, gn.GAIN_HIGH))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--generations", type=int, default=110)
@@ -209,10 +215,16 @@ def main():
                             40, validation, key=4)
     print("tuned LQR weights (x, v, theta, rate | duty):", np.round(lqr_weights(tuned), 3))
 
+    start = np.log(lqr_gains(RobotParams()))
+    fixed, fixed_j = evolve("fixed", one_gain_set, start, 0.3, 12, 40, validation, key=5)
+    fixed_gains = one_gain_set(fixed).gains
+    print("best single set (angle Kp, Kd, speed Kp, Ki):", np.round(fixed_gains, 4))
+
     np.savez(gn.SAVED, network=network, fitted=fitted, lqr_weights=lqr_weights(tuned),
-             search_ab=ab, search_gains=best_gains)
+             fixed_gains=fixed_gains, search_ab=ab, search_gains=best_gains)
     gn.write_header(gn.GainNetwork(network))
-    print(f"validation J: network {network_j:.4f}, tuned LQR {tuned_j:.4f}. "
+    print(f"validation J: network {network_j:.4f}, tuned LQR {tuned_j:.4f}, "
+          f"best single set {fixed_j:.4f}. "
           f"Saved. {time.time() - t0:.0f} s")
 
 

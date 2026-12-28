@@ -28,10 +28,10 @@ struct Plant {
     double imuHeight, pushHeight;
     double mountOffsetDeg, accelNoiseG, gyroNoiseDps, gyroBiasMaxDps, gyroBiasWalkDps;
     // Not in physics.py (0 = identical to it); for robustness only.
-    double delayFraction;    // duty reaches the motor this fraction of a tick late, 0..1
     double coulombTorque;    // dry gearbox friction, both motors [N m]
-    double motorLag;         // first-order lag from duty to torque [s]
-    double imuLag;           // first-order low-pass inside the IMU (MPU6050 DLPF) [s]
+    // Also in physics.py:
+    double motorDelay;       // time from reading the IMU until the motors push [s], whole ms
+    double imuLag;           // first-order lag of the IMU readings [s]
 };
 
 // Mirrored by SCENARIO_FIELDS in batch_sim.py. Times are after release.
@@ -150,9 +150,13 @@ void rollout(const Plant& p, const Scenario& sc, const Gains& g, Result& out,
     const double dt = 0.005, h = dt / 5;
     State s = {0.0, 0.0, sc.initialTiltDeg * RAD, 0.0};
     double vDot = 0.0, wDot = 0.0, prevDuty = 0.0;
-    double motorDuty = 0.0;                            // duty after motorLag
+    double motorDuty = 0.0;                            // what the motors give now, motorDelay late
+    constexpr int MAX_DELAY_STEPS = 100;
+    double waitingDuties[MAX_DELAY_STEPS] = {};        // commands that haven't reached the motors yet
+    int delaySteps = static_cast<int>(lround(p.motorDelay / h));
+    if (delaySteps > MAX_DELAY_STEPS) delaySteps = MAX_DELAY_STEPS;
+    int slot = 0;
     double imuAx = 0.0, imuAz = 0.0, imuRate = 0.0;    // IMU signals after imuLag
-    const double motorKeep = p.motorLag > 0.0 ? exp(-h / p.motorLag) : 0.0;
     const double imuKeep = p.imuLag > 0.0 ? exp(-dt / p.imuLag) : 0.0;
     double bias = p.gyroBiasMaxDps * (2.0 * rng.uniform() - 1.0);
     const double mount = p.mountOffsetDeg * RAD;
@@ -194,24 +198,17 @@ void rollout(const Plant& p, const Scenario& sc, const Gains& g, Result& out,
         if (t >= sc.push1Time && t < sc.push1Time + sc.pushDuration) F += sc.push1Force;
         if (t >= sc.push2Time && t < sc.push2Time + sc.pushDuration) F += sc.push2Force;
 
-        // With delay, the start of the tick still uses the previous duty.
-        const double late = p.delayFraction * dt;
         for (int k = 0; k < 5; k++) {
-            const double t0 = k * h;
-            if (p.motorLag > 0.0) {
-                // The lag state moves at substep resolution (1 ms).
-                motorDuty = motorKeep * motorDuty + (1.0 - motorKeep) * (late > t0 + h / 2 ? prevDuty : duty);
-                rk4(p, s, h, motorDuty, F);
-            } else if (late >= t0 + h) {
-                rk4(p, s, h, prevDuty, F);
-            } else if (late > t0) {
-                rk4(p, s, late - t0, prevDuty, F);
-                rk4(p, s, t0 + h - late, duty, F);
+            if (delaySteps == 0) {
+                motorDuty = duty;
             } else {
-                rk4(p, s, h, duty, F);
+                // Take out the command from delaySteps ago and store the new one in its place.
+                motorDuty = waitingDuties[slot];
+                waitingDuties[slot] = duty;
+                slot = (slot + 1) % delaySteps;
             }
+            rk4(p, s, h, motorDuty, F);
         }
-        if (p.motorLag <= 0.0) motorDuty = duty;
         accelerations(p, s.v, s.th, s.w, motorDuty, F, vDot, wDot);
 
         if (trace != nullptr && n < traceTicks) {

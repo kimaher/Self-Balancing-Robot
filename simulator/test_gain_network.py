@@ -20,6 +20,7 @@ from robot_lib import RobotController
 from simulation import Simulation
 
 PHONE = (0.2, 0.15)  # kg, m: a phone standing upright
+BOTTLE = (1.55, 0.30)  # a full 30 cm water bottle
 
 
 def use_network_gains(sim, params):
@@ -60,6 +61,38 @@ def test_batch_sim_matches_physics_py():
                            [1, 2.0, 1.0, 3.0, 9.0, 0.0, 0.1, 3.0, 0.0], g)
     worst = np.abs(np.array(rows) - fast).max(axis=0)
     assert (worst < [1e-3, 2e-3, 5e-4, 2e-2, 1e-2]).all(), worst
+
+
+def standing_still(payload, angle_kp, angle_kd, push=0.0):
+    """[x, v, theta, theta_rate, duty] over the last 10 s of a 20 s run (nan if it fell).
+    push: optional shove after 8 s [N]."""
+    plant = plant_row(add_payload(RobotParams(), *payload))
+    scenario = [5, 0.5, 8.0, push, 99.0, 0.0, 0.1, 20.0, 0.0]
+    rows = batch_sim.trace(plant, scenario, [angle_kp, angle_kd, 15.8, 4.3])
+    return rows[2000:]
+
+
+def tilt_swing_deg(payload, angle_kp, angle_kd, push=0.0):
+    """Biggest minus smallest tilt."""
+    tilt = np.degrees(standing_still(payload, angle_kp, angle_kd, push)[:, 2])
+    return tilt.max() - tilt.min()
+
+
+def test_shakes_like_the_real_robot():
+    """What the real robot did, 2026-12-27. motor_delay was tuned to match this."""
+    nothing = (0.0, 0.01)
+    # The usual gains are calm.
+    assert tilt_swing_deg(nothing, 0.178, 0.0042) < 1.0
+    # Strong gains shake it with nothing on top, but are calm with the bottle.
+    assert tilt_swing_deg(nothing, 0.35, 0.010) > 2.0
+    assert tilt_swing_deg(BOTTLE, 0.35, 0.010) < 1.0
+    # Without Kd it shakes violently but doesn't fall, even with a small push.
+    # (If it falls the swing is nan, which fails too.)
+    assert tilt_swing_deg(nothing, 0.178, 0.0) > 10.0
+    assert tilt_swing_deg(nothing, 0.178, 0.0, push=0.5) > 10.0
+    # Meanwhile it rolls back and forth 20-30 cm, but doesn't drive away.
+    x = standing_still(nothing, 0.178, 0.0)[:, 0]
+    assert x.max() - x.min() < 0.5
 
 
 def test_firmware_network_matches_python():

@@ -13,6 +13,7 @@ import random
 from dataclasses import dataclass
 
 G = 9.81
+CONTROL_DT = 0.005   # time between IMU readings [s], config::DT
 
 
 @dataclass
@@ -29,8 +30,8 @@ class RobotParams:
     body_inertia: float = 0.00103   # about CoM [kg m^2]
     wheel_inertia: float = 5e-5    # both wheels [kg m^2]
     # Both motors' spinning rotors, as felt at the wheels: real inertia * 30^2 gears.
-    # From the 69 ms spin-up time in firmware/yahboom/tests/spinup_test.c.
-    rotor_inertia: float = 0.0019  # [kg m^2]
+    # spinup_test.c's 69 ms gives 0.0019, but 0.0013 fits how the robot shakes better.
+    rotor_inertia: float = 0.0013  # [kg m^2]
 
     # Per motor, at the wheel: torque = stall * duty - (stall / no_load) * speed
     # spinup_test.c: speed rises in a straight line from 0 at 1440 counts, as if the
@@ -39,11 +40,15 @@ class RobotParams:
     no_load_speed: float = 30.0    # gives about the measured 28 with friction [rad/s]
     friction: float = 0.002        # viscous [N m s/rad]
 
+    # Time from reading the IMU until the motors push. Until then they keep giving
+    # the old duty. Tuned, not measured: see test_shakes_like_the_real_robot.
+    motor_delay: float = 0.012     # [s], whole ms
+
     # Kept separate from config.h on purpose so a mismatch shows up in tests.
     encoder_lines: int = 11
     gear_ratio: int = 30
 
-    imu_height: float = 0.07       # above axle [m]
+    imu_height: float = 0.08       # above axle [m], measured
     push_height: float = 0.09      # where disturbances are applied [m]
     fallen_angle_deg: float = 80.0
 
@@ -64,6 +69,8 @@ class RobotPhysics:
         self.theta_dot = 0.0
         self.x_ddot = 0.0      # kept for the accelerometer model
         self.theta_ddot = 0.0
+        self.motor_duty = 0.0     # what the motors give now, motor_delay behind the command
+        self.waiting_duties = []  # commands that haven't reached the motors yet, 1 ms apart
         self.fallen = False
 
     @property
@@ -111,15 +118,19 @@ class RobotPhysics:
         if self.fallen:
             return
         h = dt / substeps
+        delay_steps = round(self.p.motor_delay / h)
         for _ in range(substeps):
-            self._rk4(h, duty, push_force)
+            self.waiting_duties.append(duty)
+            if len(self.waiting_duties) > delay_steps:
+                self.motor_duty = self.waiting_duties.pop(0)
+            self._rk4(h, self.motor_duty, push_force)
             if abs(math.degrees(self.theta)) >= self.p.fallen_angle_deg:
                 self.theta = math.copysign(math.radians(self.p.fallen_angle_deg), self.theta)
                 self.theta_dot = self.x_dot = self.x_ddot = self.theta_ddot = 0.0
                 self.fallen = True
                 return
         self.x_ddot, self.theta_ddot = self.accelerations(
-            self.x_dot, self.theta, self.theta_dot, duty, push_force)
+            self.x_dot, self.theta, self.theta_dot, self.motor_duty, push_force)
 
     def _rk4(self, h, duty, F):
         def deriv(xd, th, thd):
@@ -145,6 +156,7 @@ class NoiseParams:
     gyro_bias_max_dps: float = 2.0     # initial bias drawn from +/- this
     gyro_bias_walk_dps: float = 0.002  # bias random walk per sample
     imu_mount_offset_deg: float = 1.5
+    imu_lag: float = 0.0               # extra IMU smoothing [s]; its delay is counted in motor_delay
 
 
 class SensorModel:
@@ -155,6 +167,7 @@ class SensorModel:
         self.enabled = True
         self.rng = random.Random(seed)
         self.gyro_bias = self.rng.uniform(-noise.gyro_bias_max_dps, noise.gyro_bias_max_dps)
+        self.lagged = None   # last [accel_x, accel_z, gyro_y], before noise
 
     def read_imu(self, phys: RobotPhysics):
         """(accel_g[3], gyro_dps[3]) in the robot frame (X fwd, Y left, Z up)."""
@@ -172,6 +185,14 @@ class SensorModel:
         accel_x = (fx * math.cos(tilt) - fz * math.sin(tilt)) / G
         accel_z = (fx * math.sin(tilt) + fz * math.cos(tilt)) / G
         gyro_y = math.degrees(thd)
+
+        # The IMU's smoothing: keep part of the previous reading.
+        if self.lagged is not None and n.imu_lag > 0:
+            keep = math.exp(-CONTROL_DT / n.imu_lag)
+            accel_x = keep * self.lagged[0] + (1 - keep) * accel_x
+            accel_z = keep * self.lagged[1] + (1 - keep) * accel_z
+            gyro_y = keep * self.lagged[2] + (1 - keep) * gyro_y
+        self.lagged = [accel_x, accel_z, gyro_y]
 
         if self.enabled:
             self.gyro_bias += self.rng.gauss(0.0, n.gyro_bias_walk_dps)

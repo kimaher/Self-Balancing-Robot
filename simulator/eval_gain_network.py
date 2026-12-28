@@ -15,12 +15,12 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 import gain_network as gn
-from gain_tasks import (PAYLOAD_HEIGHT_M, TEST, GainTable, geometric_mean, lqr_table,
+from gain_tasks import (PAYLOAD_HEIGHT_M, TEST, FixedGains, GainTable, geometric_mean, lqr_table,
                         make_tasks, payload_costs, rng_for, sample_payloads, sample_scenarios,
                         simulate)
 from batch_sim import add_payload, lqr_gains, plant_ab
 from physics import NoiseParams, RobotParams, RobotPhysics
-from robot_lib import STATE_BALANCING
+from robot_lib import STATE_BALANCING, RobotController
 
 PAYLOADS = 200
 RUNS = 64   # per payload
@@ -29,7 +29,7 @@ RUNS = 64   # per payload
 def heavy_payloads(rng, n):
     """Like sample_payloads, but heavier than anything in training."""
     shortest, tallest = PAYLOAD_HEIGHT_M
-    masses = rng.uniform(0.6, 0.9, n)
+    masses = rng.uniform(1.6, 2.0, n)
     heights = rng.uniform(shortest, tallest, n)
 
     payloads = []
@@ -44,16 +44,17 @@ CONDITIONS = {
     "10% error in (a, b)": (sample_payloads, dict(ab_error=0.10)),
     "randomised robots, 5% (a, b) error": (sample_payloads, dict(random_fraction=1.0, ab_error=0.05)),
     "IMU mounted perfectly straight": (sample_payloads, dict(noise=NoiseParams(imu_mount_offset_deg=0.0))),
-    "heavier than trained (0.6-0.9 kg)": (heavy_payloads, {}),
+    "heavier than trained (1.6-2.0 kg)": (heavy_payloads, {}),
 }
 
 
 def schedule_gains(tasks, saved):
     """The gains each schedule picks for every run: {name: one row of 4 per run}."""
-    one_set = lqr_gains(RobotParams())   # what config.h uses
-    fixed = []
-    for _ in range(len(tasks.ab)):
-        fixed.append(one_set)
+    controller = RobotController()       # starts with the gains in config.h
+    angle = controller.angle_gains()
+    speed = controller.speed_gains()
+    config_gains = FixedGains([angle.kp, angle.kd, speed.kp, speed.ki])
+    best_gains = FixedGains(saved["fixed_gains"])
 
     # LQR designed for each run's true robot. Neighbouring runs often share the
     # same robot, so only redo the design when it changes.
@@ -71,7 +72,8 @@ def schedule_gains(tasks, saved):
     network = gn.GainNetwork(saved["network"])
 
     gains = {}
-    gains["fixed gains (config.h)"] = np.array(fixed)
+    gains["fixed gains (config.h)"] = config_gains(tasks.ab)
+    gains["best single set"] = best_gains(tasks.ab)
     gains["LQR table"] = stock_table(tasks.ab)
     gains["LQR, exact plant known"] = np.array(exact)
     gains["LQR table, tuned Q/R"] = tuned_table(tasks.ab)
@@ -130,10 +132,10 @@ def evaluate(name, index, saved):
               f"{tilt_deg:7.2f} deg {drift_m:7.3f} m {chatter:8.3f}")
 
     network_costs = costs["NETWORK"]
-    tuned_costs = costs["LQR table, tuned Q/R"]
-    ratio, low, high = ratio_interval(network_costs, tuned_costs, rng)
-    won = np.mean(network_costs < tuned_costs)
-    print(f"  network vs tuned LQR table: {ratio:.3f} [{low:.3f}, {high:.3f}], better on {won:.0%} of payloads")
+    for rival in ["LQR table, tuned Q/R", "best single set"]:
+        ratio, low, high = ratio_interval(network_costs, costs[rival], rng)
+        won = np.mean(network_costs < costs[rival])
+        print(f"  network vs {rival}: {ratio:.3f} [{low:.3f}, {high:.3f}], better on {won:.0%} of payloads")
 
 
 # ---- Cross-check in the original Python simulator -----------------------------

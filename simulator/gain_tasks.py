@@ -18,8 +18,11 @@ from batch_sim import LQR_WEIGHTS, add_payload, lqr_gains, plant_ab, plant_row
 from physics import NoiseParams, RobotParams
 
 FALL_COST = 30.0
-MAX_PAYLOAD_KG = 0.6
-PAYLOAD_HEIGHT_M = (0.005, 0.20)
+MAX_PAYLOAD_KG = 1.6
+PAYLOAD_HEIGHT_M = (0.005, 0.32)
+# Much stronger pushes knock the bare robot over whatever the gains, so there is
+# nothing to learn from them.
+PUSH_N = (0.5, 3.0)
 
 # Disjoint random streams. TEST is only used by eval_gain_network.py.
 TRAIN = 1
@@ -50,15 +53,16 @@ def sample_payloads(rng, n):
 def sample_scenarios(rng, split, n):
     """Release tilted, then two shoves; 10 s. One row per run, columns as in
     SCENARIO_FIELDS (batch_sim.py)."""
+    weakest, strongest = PUSH_N
     # Keep these draws in this order: changing it changes every scenario.
     seeds = split * 1e9 + rng.integers(0, int(9e8), n)
     tilts = rng.uniform(-2.5, 2.5, n)                  # [deg]
     push1_times = rng.uniform(2.5, 4.0, n)             # [s]
     push1_directions = rng.choice([-1.0, 1.0], n)      # backward or forward
-    push1_sizes = rng.uniform(1.0, 5.0, n)             # [N]
+    push1_sizes = rng.uniform(weakest, strongest, n)   # [N]
     push2_times = rng.uniform(5.5, 7.0, n)
     push2_directions = rng.choice([-1.0, 1.0], n)
-    push2_sizes = rng.uniform(1.0, 5.0, n)
+    push2_sizes = rng.uniform(weakest, strongest, n)
 
     push_duration = 0.1   # [s]
     run_duration = 10.0   # [s]
@@ -91,20 +95,18 @@ def randomised_plant(rng, mass, height, **fixed):
     robot.no_load_speed *= vary(0.15)
     robot.friction *= vary(0.5)
     robot.rotor_inertia *= vary(0.4)
+    robot.motor_delay = rng.uniform(0.010, 0.015)
 
     noise = NoiseParams()
     noise.accel_noise_g *= vary(0.5)
     noise.gyro_noise_dps *= vary(0.5)
     noise.imu_mount_offset_deg = rng.uniform(-2.0, 2.0)
+    noise.imu_lag = rng.uniform(0.0, 0.003)
 
-    # Lag is what stops the search from using huge Kp and no Kd: physics.py has
-    # instant torque and a lag-free gyro, so those gains look great there and
-    # would shake a real robot.
     extras = {}
-    extras["delay_fraction"] = rng.uniform(0.0, 0.8)
-    extras["motor_lag"] = rng.uniform(0.0, 0.010)
-    extras["imu_lag"] = rng.uniform(0.0, 0.005)
-    extras["coulomb_torque"] = rng.uniform(0.0, 0.08)
+    # Dry friction grows with the load. On the real robot a 1.55 kg bottle sways
+    # slowly, as friction would cause, but the bare robot stands perfectly still.
+    extras["coulomb_torque"] = rng.uniform(0.0, 0.03) * mass
     # Values the caller fixed replace the random ones.
     for name, value in fixed.items():
         extras[name] = value
@@ -194,7 +196,7 @@ def payload_costs(result, runs_per_payload):
 
 def geometric_mean(costs):
     """Average in percentage terms: halving any one cost counts the same."""
-    return np.exp(np.mean(np.log(costs)))
+    return np.exp(np.mean(np.log(costs))) # used so learning doesn't just optimize for the hardest payloads.
 
 
 # ---- Gain schedules: (n, 2) array of (a, b) -> (n, 4) gains ------------------
@@ -211,6 +213,20 @@ def table_payloads():
         for height in heights:
             payloads.append([mass, height])
     return np.array(payloads)
+
+
+class FixedGains:
+    """The same 4 gains whatever (a, b) is. If this does as well as the network,
+    the network isn't needed."""
+
+    def __init__(self, gains):
+        self.gains = np.array(gains, float)
+
+    def __call__(self, ab):
+        rows = []
+        for _ in range(len(ab)):
+            rows.append(self.gains)
+        return np.array(rows)
 
 
 class GainTable:
