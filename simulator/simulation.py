@@ -1,6 +1,6 @@
 """
 Closed-loop simulation: physics -> sensor model -> C++ controller -> physics,
-one control period (5 ms) per tick(). Used by sim.py and test_sim.py.
+one control period (5 ms) per tick(). Used by sim.py and the tests.
 """
 
 from physics import NoiseParams, RobotParams, RobotPhysics, SensorModel

@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "balance_controller.h"
+#include "load_estimator.h"
 #include "yahboom_hardware.h"
 
 extern "C" {
@@ -128,6 +129,9 @@ public:
         return EncoderData{leftTotal_, rightTotal_};
     }
 
+    // What readEncoders() returned last time, without reading again.
+    EncoderData lastEncoders() const { return EncoderData{leftTotal_, rightTotal_}; }
+
     void setMotorPwm(float left, float right) override {
         if (fabsf(rollDeg_) > MAX_ROLL_DEG || battery < MIN_BATTERY_V) {
             left = 0.0f;
@@ -165,7 +169,30 @@ private:
 alignas(YahboomHardware) unsigned char g_hardwareStorage[sizeof(YahboomHardware)];
 alignas(BalanceController) unsigned char g_controllerStorage[sizeof(BalanceController)];
 YahboomHardware* g_hardware = nullptr;
+alignas(LoadEstimator) unsigned char g_estimatorStorage[sizeof(LoadEstimator)];
 BalanceController* g_controller = nullptr;
+LoadEstimator* g_estimator = nullptr;
+
+// ---- Samples on their way from the 200 Hz interrupt to the main loop ----
+// The estimator's maths would take too long in the interrupt, so balance_tick() only
+// saves the numbers here and estimator_poll() works through them.
+struct TickSample {
+    float tiltDeg;
+    float tiltRateDps;
+    float duty;
+    int32_t leftCounts;
+    int32_t rightCounts;
+};
+constexpr uint32_t BUFFER_SIZE = 64;  // 0.32 s
+TickSample g_samples[BUFFER_SIZE];    // when full, starts again at the front
+volatile uint32_t g_written = 0;      // samples saved so far, only the interrupt changes it
+uint32_t g_read = 0;                  // samples used so far, only the main loop changes it
+volatile bool g_startOver = true;     // it isn't balancing, so there is nothing to measure
+
+// Stops the compiler from moving memory reads and writes past this point.
+inline void keepMemoryOrder() {
+    __asm volatile("" ::: "memory");
+}
 
 }  // namespace
 
@@ -175,6 +202,7 @@ ControllerTelemetry g_telemetry;
 extern "C" void balance_init(void) {
     g_hardware = new (g_hardwareStorage) YahboomHardware();
     g_controller = new (g_controllerStorage) BalanceController();
+    g_estimator = new (g_estimatorStorage) LoadEstimator();
     g_hardware->stop();
 }
 
@@ -193,4 +221,47 @@ extern "C" void balance_tick(void) {
     g_controller->step(*g_hardware);
     g_telemetry = g_controller->telemetry();
     Angle_Balance = g_telemetry.angleDeg;
+
+    if (g_controller->state() != ControllerState::Balancing) {
+        g_startOver = true;
+        return;
+    }
+    const EncoderData counts = g_hardware->lastEncoders();
+    g_samples[g_written % BUFFER_SIZE] =
+        TickSample{g_telemetry.angleDeg, g_telemetry.gyroRateDps, g_telemetry.motorDuty,
+                   counts.leftCounts, counts.rightCounts};
+    keepMemoryOrder();  // the sample must be complete before it is counted
+    g_written = g_written + 1;
+}
+
+extern "C" int estimator_poll(float* a, float* b) {
+    if (g_estimator == nullptr) {
+        return 0;
+    }
+
+    // Start over if it stopped balancing, or if the main loop was so slow that
+    // samples were overwritten: the estimator needs every one of them.
+    if (g_startOver || g_written - g_read >= BUFFER_SIZE) {
+        g_startOver = false;
+        g_read = g_written;
+        g_estimator->reset();
+    }
+
+    while (g_read != g_written) {
+        keepMemoryOrder();
+        const TickSample sample = g_samples[g_read % BUFFER_SIZE];
+        g_read++;
+        g_estimator->addSample(sample.tiltDeg, sample.tiltRateDps, sample.duty,
+                               sample.leftCounts, sample.rightCounts);
+    }
+    g_controller->setTargetSpeed(g_estimator->wiggleSpeed());
+
+    if (!g_estimator->done()) {
+        return 0;
+    }
+    if (!g_estimator->estimate(*a, *b)) {
+        g_estimator->reset();  // impossible answer, probably pushed: measure again
+        return 0;
+    }
+    return 1;
 }

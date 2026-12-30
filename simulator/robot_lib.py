@@ -89,6 +89,9 @@ class RobotController:
             "sim_set_filter_alpha": ([f], None),
             "sim_get_filter_alpha": ([], f),
             "sim_set_target_speed": ([f], None),
+            "sim_start_measuring":  ([], None),
+            "sim_is_measuring":     ([], i32),
+            "sim_estimate_load":    ([fp, fp], i32),
             "sim_network_gains":    ([f, f, ctypes.POINTER(PidGains), ctypes.POINTER(PidGains)], i32),
         }
         for name, (argtypes, restype) in signatures.items():
@@ -143,6 +146,20 @@ class RobotController:
 
     def set_target_speed(self, speed_mps):
         self._lib.sim_set_target_speed(speed_mps)
+
+    def start_measuring(self):
+        """Wiggle for 4.5 s to find out what is standing on the robot."""
+        self._lib.sim_start_measuring()
+
+    def is_measuring(self):
+        return self._lib.sim_is_measuring() == 1
+
+    def estimate_load(self):
+        """The firmware's estimate of (a, b), or None if it has none."""
+        a, b = ctypes.c_float(), ctypes.c_float()
+        if not self._lib.sim_estimate_load(ctypes.byref(a), ctypes.byref(b)):
+            return None
+        return a.value, b.value
 
     def network_gains(self, a, b):
         """Firmware gain network: (angle Gains, speed Gains), or None if it

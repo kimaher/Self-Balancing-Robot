@@ -55,9 +55,9 @@ def measure(robot, noise=None, seed=1, gains=START_GAINS, push=0.0):
         assert sim.time < 20.0, "never finished measuring"
         if not sim.held:
             balancing_ticks += 1
-            if push != 0.0 and balancing_ticks == 400:
+            if push != 0.0 and balancing_ticks == 600:
                 sim.push(push)
-            if balancing_ticks > 100:
+            if balancing_ticks > 300:
                 positions.append(sim.physics.x)
     travel_cm = 100 * (max(positions) - min(positions))
     return sim.controller.estimate_load(), travel_cm
