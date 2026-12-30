@@ -1,10 +1,15 @@
 """
 Closed-loop tests of the C++ controller in simulation (no GUI).
 
-    python test_sim.py          (or: python -m pytest test_sim.py)
+    python tests/test_sim.py          (or: python -m pytest tests/test_sim.py)
 """
 
 import math
+import sys
+from pathlib import Path
+
+# The simulator's own files are one folder up.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from robot_lib import STATE_BALANCING
 from simulation import Simulation

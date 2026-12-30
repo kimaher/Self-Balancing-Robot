@@ -1,14 +1,19 @@
 """
 Tests of the gain network and the fast simulator it was trained in.
 
-    python test_gain_network.py          (or: python -m pytest test_gain_network.py)
+    python tests/test_gain_network.py          (or: python -m pytest tests/test_gain_network.py)
 
 The full comparison against LQR is eval_gain_network.py.
 """
 
 import math
+import sys
+from pathlib import Path
 
 import numpy as np
+
+# The simulator's own files are one folder up.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import batch_sim
 import gain_network as gn
