@@ -43,7 +43,7 @@ command-line tools).
 pip install -r requirements.txt
 cd simulator
 python sim.py            # interactive simulator (compiles the C++ automatically)
-python test_sim.py       # automated checks: 10 scenarios
+python tests/test_sim.py # automated checks: 10 scenarios
 python sim.py --gif demo.gif   # record a scripted demo
 python root_locus.py     # root locus plots: where each gain becomes unstable
 ```

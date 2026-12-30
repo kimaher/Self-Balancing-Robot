@@ -1,6 +1,6 @@
 // Fast closed-loop rollouts for gain search: a C++ port of simulator/physics.py
 // (same equations, RK4, sensor model) around the real BalanceController.
-// physics.py stays the reference; test_gain_network.py checks the two agree.
+// physics.py stays the reference; tests/test_gain_network.py checks the two agree.
 //
 // batch_run() is thread-safe: every rollout owns its controller and RNG.
 #include <math.h>
