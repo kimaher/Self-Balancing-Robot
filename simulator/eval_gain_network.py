@@ -114,14 +114,14 @@ def evaluate(name, index, saved):
 
     print(f"\n{name}  ({PAYLOADS} payloads x {RUNS} runs)")
     print(f"  {'':26}{'J':>6} {'vs LQR table':>22} {'payloads won':>13} "
-          f"{'falls':>7} {'tilt rms':>9} {'drift rms':>10} {'chatter':>8}")
+          f"{'falls':>7} {'tilt rms':>9} {'drift rms':>10} {'shake':>8}")
     for player, result in results.items():
         score = geometric_mean(costs[player])
         ratio, low, high = ratio_interval(costs[player], costs["LQR table"], rng)
         versus_lqr = f"{ratio:.3f} [{low:.3f}, {high:.3f}]"
         won = np.mean(costs[player] < costs["LQR table"])
         falls = np.mean(result["fell"])
-        chatter = np.mean(result["chatter"])
+        shake = np.mean(result["shake"])   # body jitter [deg/s per tick]
 
         # Typical tilt and drift, leaving out the runs that fell.
         stayed_up = result["fell"] == 0
@@ -129,7 +129,7 @@ def evaluate(name, index, saved):
         drift_m = np.sqrt(np.median(result["x2"][stayed_up]))
 
         print(f"  {player:26}{score:6.3f} {versus_lqr:>22} {won:12.0%} {falls:8.2%} "
-              f"{tilt_deg:7.2f} deg {drift_m:7.3f} m {chatter:8.3f}")
+              f"{tilt_deg:7.2f} deg {drift_m:7.3f} m {shake:8.2f}")
 
     network_costs = costs["NETWORK"]
     for rival in ["LQR table, tuned Q/R", "best single set"]:

@@ -27,11 +27,10 @@ struct Plant {
     double stallTorque, noLoadSpeed, friction;
     double imuHeight, pushHeight;
     double mountOffsetDeg, accelNoiseG, gyroNoiseDps, gyroBiasMaxDps, gyroBiasWalkDps;
-    // Not in physics.py (0 = identical to it); for robustness only.
-    double coulombTorque;    // dry gearbox friction, both motors [N m]
-    // Also in physics.py:
-    double motorDelay;       // time from reading the IMU until the motors push [s], whole ms
-    double imuLag;           // first-order lag of the IMU readings [s]
+    double smallDutyBoost, boostRange;    // small duties push harder, see physics.py
+    double dryFriction;      // gearbox friction, same size at any speed, both motors [N m]
+    double rollingResistance;    // the floor slowing the wheels, fraction of the weight
+    double motorDelay;       // time from reading the IMU until the motors push [s]
 };
 
 // Mirrored by SCENARIO_FIELDS in batch_sim.py. Times are after release.
@@ -49,10 +48,8 @@ struct Gains {
 struct Result {
     double x2, v2, theta2, duty2;  // mean squares (SI units, duty -1..1)
     double fell;                   // 1 if it fell or hit the safety cutoff
-    double maxTiltDeg;
-    double quietTiltRmsDeg;        // over the last second before push 1
-    double chatter;                // mean |duty change| per tick
-    double finalX, finalV, survived;
+    double shake;                  // mean |tilt rate change| per tick [deg/s]
+    double survived;               // how long it lasted [s]
 };
 
 // splitmix64 + Box-Muller. Standard rng machinery might be too slow for many rollouts.
@@ -92,17 +89,19 @@ void accelerations(const Plant& p, double v, double th, double w, double duty, d
     const double M = p.bodyMass, L = p.comHeight, r = p.wheelRadius;
     const double alphaDot = v / r - w; // how fast the wheels are turning relative to the body (rad/s)
     duty = duty > 1.0 ? 1.0 : (duty < -1.0 ? -1.0 : duty);
+    duty += p.smallDutyBoost * tanh(duty / p.boostRange);    // see physics.py
     double tau = 2.0 * (p.stallTorque * duty - p.stallTorque / p.noLoadSpeed * alphaDot)
                  - p.friction * alphaDot;
-    if (p.coulombTorque > 0.0) {
-        tau -= p.coulombTorque * tanh(alphaDot / 0.3);
+    if (p.dryFriction > 0.0) {
+        tau -= p.dryFriction * tanh(alphaDot / 0.3);
     }
     const double s = sin(th), c = cos(th);
     const double J = p.rotorInertia;    // turns with alphaDot, see physics.py
     const double a11 = p.wheelMass + p.wheelInertia / (r * r) + M + J / (r * r); // kg, how hard the robot is to accelerate forward
     const double a12 = M * L * c - J / r; // how much moving and tilting affect each other. (kg m)
     const double a22 = p.bodyInertia + M * L * L + J; // kg m^2, how hard the robot is to tilt
-    const double b1 = tau / r + M * L * s * w * w + push; // F(force along the ground) = tau/r + centripetal + external push
+    const double rolling = p.rollingResistance * (M + p.wheelMass) * G * tanh(v / 0.02); // see physics.py
+    const double b1 = tau / r + M * L * s * w * w + push - rolling; // F(force along the ground) = tau/r + centripetal + external push
     const double b2 = M * G * L * s - tau + push * p.pushHeight * c; // torque about the axle.
     const double det = a11 * a22 - a12 * a12;
     vDot = (b1 * a22 - a12 * b2) / det;
@@ -149,22 +148,22 @@ void rollout(const Plant& p, const Scenario& sc, const Gains& g, Result& out,
 
     const double dt = 0.005, h = dt / 5;
     State s = {0.0, 0.0, sc.initialTiltDeg * RAD, 0.0};
-    double vDot = 0.0, wDot = 0.0, prevDuty = 0.0;
+    double vDot = 0.0, wDot = 0.0;
     double motorDuty = 0.0;                            // what the motors give now, motorDelay late
     constexpr int MAX_DELAY_STEPS = 100;
     double waitingDuties[MAX_DELAY_STEPS] = {};        // commands that haven't reached the motors yet
-    int delaySteps = static_cast<int>(lround(p.motorDelay / h));
+    // Split e.g. 11.5 ms into 11 whole steps and a part step of 0.5.
+    int delaySteps = static_cast<int>(floor(p.motorDelay / h + 1e-6));
+    const double partStep = p.motorDelay / h - delaySteps;
+    double lastArrived = 0.0;                          // the command that reached the motors 1 ms ago
     if (delaySteps > MAX_DELAY_STEPS) delaySteps = MAX_DELAY_STEPS;
     int slot = 0;
-    double imuAx = 0.0, imuAz = 0.0, imuRate = 0.0;    // IMU signals after imuLag
-    const double imuKeep = p.imuLag > 0.0 ? exp(-dt / p.imuLag) : 0.0;
     double bias = p.gyroBiasMaxDps * (2.0 * rng.uniform() - 1.0);
     const double mount = p.mountOffsetDeg * RAD;
 
     out = Result{}; // all fields zeroed
     bool held = true;
-    int n = 0, quietN = 0;
-    double quiet2 = 0.0;
+    int n = 0;
     const int total = static_cast<int>(sc.duration / dt + 0.5);
 
     for (int tick = 0; n < total && tick < total + 2000; tick++) {
@@ -173,10 +172,9 @@ void rollout(const Plant& p, const Scenario& sc, const Gains& g, Result& out,
         const double fz = G - p.imuHeight * (wDot * sin(s.th) + s.w * s.w * cos(s.th)); // acceleration of the IMU in the world frame vertical direction.
         const double tilt = s.th + mount;
         bias += p.gyroBiasWalkDps * rng.gauss();
-        const double keep = tick > 0 ? imuKeep : 0.0;
-        imuAx = keep * imuAx + (1.0 - keep) * (ax * cos(tilt) - fz * sin(tilt)) / G; // convert to IMU frame and normalize to g
-        imuAz = keep * imuAz + (1.0 - keep) * (ax * sin(tilt) + fz * cos(tilt)) / G; // convert to IMU frame and normalize to g
-        imuRate = keep * imuRate + (1.0 - keep) * s.w / RAD;
+        const double imuAx = (ax * cos(tilt) - fz * sin(tilt)) / G; // convert to IMU frame and normalize to g
+        const double imuAz = (ax * sin(tilt) + fz * cos(tilt)) / G; // convert to IMU frame and normalize to g
+        const double imuRate = s.w / RAD;
         hw.imu.accelX_g = static_cast<float>(imuAx + p.accelNoiseG * rng.gauss()); // set what we would expect the robot's real IMU to measure in testing, including noise.
         hw.imu.accelZ_g = static_cast<float>(imuAz + p.accelNoiseG * rng.gauss());
         hw.imu.gyroY_dps = static_cast<float>(imuRate + bias + p.gyroNoiseDps * rng.gauss());
@@ -194,19 +192,22 @@ void rollout(const Plant& p, const Scenario& sc, const Gains& g, Result& out,
         }
 
         const double t = n * dt;
+        const double rateBefore = s.w;
         double F = 0.0;
         if (t >= sc.push1Time && t < sc.push1Time + sc.pushDuration) F += sc.push1Force;
         if (t >= sc.push2Time && t < sc.push2Time + sc.pushDuration) F += sc.push2Force;
 
         for (int k = 0; k < 5; k++) {
-            if (delaySteps == 0) {
-                motorDuty = duty;
-            } else {
+            double arrived = duty;
+            if (delaySteps > 0) {
                 // Take out the command from delaySteps ago and store the new one in its place.
-                motorDuty = waitingDuties[slot];
+                arrived = waitingDuties[slot];
                 waitingDuties[slot] = duty;
                 slot = (slot + 1) % delaySteps;
             }
+            // For the first part of this step the motors still had the one before.
+            motorDuty = partStep * lastArrived + (1.0 - partStep) * arrived;
+            lastArrived = arrived;
             rk4(p, s, h, motorDuty, F);
         }
         accelerations(p, s.v, s.th, s.w, motorDuty, F, vDot, wDot);
@@ -221,25 +222,16 @@ void rollout(const Plant& p, const Scenario& sc, const Gains& g, Result& out,
         out.v2 += (s.v - sc.targetSpeed) * (s.v - sc.targetSpeed);
         out.theta2 += s.th * s.th;
         out.duty2 += duty * duty;
-        out.chatter += fabs(duty - prevDuty);
-        prevDuty = duty;
+        out.shake += fabs(s.w - rateBefore) / RAD;
         const double tiltDeg = fabs(s.th) / RAD;
-        if (tiltDeg > out.maxTiltDeg) out.maxTiltDeg = tiltDeg;
-        if (t >= sc.push1Time - 1.0 && t < sc.push1Time) {
-            quiet2 += tiltDeg * tiltDeg;
-            quietN++;
-        }
         if (tiltDeg >= 80.0 || ctrl.state() != ControllerState::Balancing) {
             out.fell = 1.0;
             break;
         }
     }
     if (n > 0) {
-        out.x2 /= n; out.v2 /= n; out.theta2 /= n; out.duty2 /= n; out.chatter /= n;
+        out.x2 /= n; out.v2 /= n; out.theta2 /= n; out.duty2 /= n; out.shake /= n;
     }
-    out.quietTiltRmsDeg = quietN > 0 ? sqrt(quiet2 / quietN) : 0.0;
-    out.finalX = s.x;
-    out.finalV = s.v;
     out.survived = n * dt;
 }
 

@@ -1,7 +1,7 @@
 """
 Train the (a, b) -> gains network in the full nonlinear, noisy simulator.
 
-    python train_gain_network.py        (about 6 minutes on 24 threads)
+    python train_gain_network.py        (about 10 minutes on 24 threads)
 
 1. search : CMA-ES finds the best 4 gains for each of 120 payloads.
 2. fit    : the network is fitted to those gains (a starting point only: the
@@ -13,7 +13,7 @@ Train the (a, b) -> gains network in the full nonlinear, noisy simulator.
 5. fixed  : the best single set of gains for all payloads, tuned the same way.
 
 A quarter of the runs are exactly physics.py; the rest use a randomised robot
-(motor, CoM, IMU angle, motor and IMU lag, actuation delay, dry friction).
+(motor, CoM, IMU angle, motor delay, friction).
 Steps 3 and 4 also add a 5% error to (a, b).
 Checkpoints are picked on validation payloads. Test payloads are never used.
 """
@@ -34,21 +34,33 @@ from physics import RobotParams
 
 RANDOM_FRACTION = 0.75
 
-# Training-only guard: the LQR cost barely sees tick-to-tick duty flipping,
-# but real gearboxes do. Zero for any normal controller (~0.01).
-CHATTER_LIMIT = 0.03
-CHATTER_WEIGHT = 20.0
+# Body jitter, which the LQR cost doesn't see. Measured over the whole run: too much
+# Kp or Kd shakes at rest, too little Kd shakes after a push. Each unit of shake adds
+# this fraction to the cost. It's a percentage because the bare robot's cost is about
+# 10 times the bottle's, so a fixed amount would hardly matter to it.
+SHAKE_WEIGHT = 1.0
+
+# One in this many training payloads is nothing at all. With random masses the bare
+# robot would hardly ever come up, and it is the easiest one to make shake.
+BARE_EVERY = 8
+
+
+def training_payloads(rng, n):
+    """Random payloads, but every 8th one is the bare robot."""
+    payloads = sample_payloads(rng, n)
+    for i in range(0, n, BARE_EVERY):
+        payloads[i][0] = 0.0
+    return payloads
 
 
 def training_costs(tasks, gains):
     """Cost per payload. gains: one row of 4 per run."""
     result = simulate(tasks, gains)
     costs = payload_costs(result, tasks.runs_per_payload)
-    chatter = average_per_payload(result["chatter"], tasks.runs_per_payload)
+    shake = average_per_payload(result["shake"], tasks.runs_per_payload)
 
     for i in range(len(costs)):
-        if chatter[i] > CHATTER_LIMIT:
-            costs[i] += CHATTER_WEIGHT * (chatter[i] - CHATTER_LIMIT)
+        costs[i] *= 1 + SHAKE_WEIGHT * shake[i]
     return costs
 
 
@@ -143,7 +155,7 @@ def evolve(name, make_schedule, start, sigma, population, generations, validatio
 
     for generation in range(1, generations + 1):
         # New payloads, robots and noise each time, so it can't memorise them.
-        tasks = make_tasks(rng, TRAIN, sample_payloads(rng, payloads), runs,
+        tasks = make_tasks(rng, TRAIN, training_payloads(rng, payloads), runs,
                            random_fraction=RANDOM_FRACTION, ab_error=0.05)
         candidates = search.ask()
         scores = []
@@ -151,8 +163,8 @@ def evolve(name, make_schedule, start, sigma, population, generations, validatio
             scores.append(score(candidate, tasks))
         search.tell(scores)
 
-        # Every 10 generations, check the validation payloads and keep the best.
-        if generation % 10 == 0:
+        # Every 5 generations, check the validation payloads and keep the best.
+        if generation % 5 == 0:
             current_score = score(search.mean, validation)
             if current_score < best_score:
                 best = search.mean.copy()
@@ -191,7 +203,7 @@ def main():
     t0 = time.time()
 
     vrng = rng_for(VALIDATION, 1)
-    validation = make_tasks(vrng, VALIDATION, sample_payloads(vrng, 100), 64,
+    validation = make_tasks(vrng, VALIDATION, training_payloads(vrng, 100), 64,
                             random_fraction=RANDOM_FRACTION, ab_error=0.05)
 
     def validation_score(schedule):
@@ -203,7 +215,7 @@ def main():
     lqr_score = validation_score(lqr_table())
     print(f"LQR table: validation J {lqr_score:.4f}", flush=True)
 
-    ab, best_gains = search_best_gains(sample_payloads(rng_for(TRAIN, 0), 120))
+    ab, best_gains = search_best_gains(training_payloads(rng_for(TRAIN, 0), 120))
     searched_score = validation_score(GainTable(ab, best_gains))
     print(f"[search] done, {time.time() - t0:.0f} s; "
           f"table of searched gains: validation J {searched_score:.4f}", flush=True)
@@ -223,6 +235,11 @@ def main():
     np.savez(gn.SAVED, network=network, fitted=fitted, lqr_weights=lqr_weights(tuned),
              fixed_gains=fixed_gains, search_ab=ab, search_gains=best_gains)
     gn.write_header(gn.GainNetwork(network))
+
+    print("network gains (angle Kp, Kd, speed Kp, Ki):")
+    for name, mass, height in (("bare", 0.0, 0.01), ("phone", 0.2, 0.15), ("bottle", 1.55, 0.30)):
+        ab = plant_ab(add_payload(RobotParams(), mass, height))
+        print(f"  {name:7}", np.round(gn.GainNetwork(network)([ab])[0], 4))
     print(f"validation J: network {network_j:.4f}, tuned LQR {tuned_j:.4f}, "
           f"best single set {fixed_j:.4f}. "
           f"Saved. {time.time() - t0:.0f} s")

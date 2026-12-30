@@ -79,9 +79,9 @@ def sample_scenarios(rng, split, n):
     return np.array(scenarios)
 
 
-def randomised_plant(rng, mass, height, **fixed):
+def randomised_plant(rng, mass, height):
     """The same payload on a robot that differs from physics.py's guesses.
-    Returns (RobotParams, NoiseParams, extras for plant_row)."""
+    Returns (RobotParams, NoiseParams)."""
 
     def vary(fraction):
         """A random multiplier, e.g. vary(0.15) is between 0.85 and 1.15."""
@@ -91,27 +91,22 @@ def randomised_plant(rng, mass, height, **fixed):
     robot.com_height *= vary(0.15)
     robot.body_inertia *= vary(0.15)
     robot.wheel_mass *= vary(0.2)
-    robot.stall_torque *= vary(0.4)   # an estimate, not measured
+    robot.stall_torque *= vary(0.25)  # an estimate, not measured
     robot.no_load_speed *= vary(0.15)
     robot.friction *= vary(0.5)
     robot.rotor_inertia *= vary(0.4)
-    robot.motor_delay = rng.uniform(0.010, 0.015)
+    robot.motor_delay = rng.uniform(0.0126, 0.0146)
+    robot.small_duty_boost *= vary(0.25)
+    robot.dry_friction *= vary(0.5)
+    robot.rolling_resistance *= vary(0.5)
+    robot.load_friction = rng.uniform(0.024, 0.048)   # add_payload() uses it below
 
     noise = NoiseParams()
     noise.accel_noise_g *= vary(0.5)
     noise.gyro_noise_dps *= vary(0.5)
     noise.imu_mount_offset_deg = rng.uniform(-2.0, 2.0)
-    noise.imu_lag = rng.uniform(0.0, 0.003)
 
-    extras = {}
-    # Dry friction grows with the load. On the real robot a 1.55 kg bottle sways
-    # slowly, as friction would cause, but the bare robot stands perfectly still.
-    extras["coulomb_torque"] = rng.uniform(0.0, 0.03) * mass
-    # Values the caller fixed replace the random ones.
-    for name, value in fixed.items():
-        extras[name] = value
-
-    return add_payload(robot, mass, height), noise, extras
+    return add_payload(robot, mass, height), noise
 
 
 @dataclass
@@ -125,7 +120,7 @@ class Tasks:
 
 
 def make_tasks(rng, split, payloads, runs, random_fraction=0.0, ab_error=0.0,
-               noise=NoiseParams(), **extras):
+               noise=NoiseParams()):
     """random_fraction of each payload's runs use a randomised robot, the rest
     are exactly physics.py. ab_error: relative std of the (a, b) estimate."""
     plants = []
@@ -137,7 +132,7 @@ def make_tasks(rng, split, payloads, runs, random_fraction=0.0, ab_error=0.0,
     for mass, height in payloads:
         nominal = add_payload(RobotParams(), mass, height) # the new mass, center of mass height, and intertia of the robot.
         nominal_ab = plant_ab(nominal)
-        nominal_row = plant_row(nominal, noise, **extras)
+        nominal_row = plant_row(nominal, noise)
 
         for i in range(n_nominal):
             robots.append(nominal)
@@ -145,10 +140,10 @@ def make_tasks(rng, split, payloads, runs, random_fraction=0.0, ab_error=0.0,
             plants.append(nominal_row)
 
         for i in range(n_random):
-            robot, robot_noise, robot_extras = randomised_plant(rng, mass, height, **extras)
+            robot, robot_noise = randomised_plant(rng, mass, height)
             robots.append(robot)
             true_ab.append(plant_ab(robot))
-            plants.append(plant_row(robot, robot_noise, **robot_extras))
+            plants.append(plant_row(robot, robot_noise))
 
     # The robot only has an estimate of (a, b), so make each value slightly wrong.
     n = len(true_ab)

@@ -63,36 +63,137 @@ def test_batch_sim_matches_physics_py():
     assert (worst < [1e-3, 2e-3, 5e-4, 2e-2, 1e-2]).all(), worst
 
 
-def standing_still(payload, angle_kp, angle_kd, push=0.0):
-    """[x, v, theta, theta_rate, duty] over the last 10 s of a 20 s run (nan if it fell).
-    push: optional shove after 8 s [N]."""
+def settled_run(payload, gains, seed, push=0.0):
+    """How a run looks once it has settled, over the last 12 s of 30 s: distance rolled
+    back and forth [cm], tilt swing [deg], fast shaking [deg]. None if it fell.
+    push: optional shove after 12 s [N]."""
     plant = plant_row(add_payload(RobotParams(), *payload))
-    scenario = [5, 0.5, 8.0, push, 99.0, 0.0, 0.1, 20.0, 0.0]
-    rows = batch_sim.trace(plant, scenario, [angle_kp, angle_kd, 15.8, 4.3])
-    return rows[2000:]
+    scenario = [seed, 2.0, 12.0, push, 99.0, 0.0, 0.1, 30.0, 0.0]   # released at 2 deg
+    rows = batch_sim.trace(plant, scenario, gains)
+    if np.isnan(rows).any():
+        return None
+    x = 100 * rows[-2400:, 0]
+    tilt = np.degrees(rows[-2400:, 2])
+
+    # Fast shaking: the part of the tilt that a 0.1 s average doesn't follow.
+    slow = np.convolve(tilt, np.ones(21) / 21, mode="same")
+    fast = (tilt - slow)[100:-100]
+    return x.max() - x.min(), tilt.max() - tilt.min(), fast.max() - fast.min()
 
 
-def tilt_swing_deg(payload, angle_kp, angle_kd, push=0.0):
-    """Biggest minus smallest tilt."""
-    tilt = np.degrees(standing_still(payload, angle_kp, angle_kd, push)[:, 2])
-    return tilt.max() - tilt.min()
+def turns_before_falling(gains, seed):
+    """How often the bare robot changes direction before it falls, counting only
+    moves of more than 3 cm. None if it doesn't fall within 30 s."""
+    scenario = [seed, 2.0, 99.0, 0.0, 99.0, 0.0, 0.1, 30.0, 0.0]
+    rows = batch_sim.trace(plant_row(RobotParams()), scenario, gains)
+    x = rows[~np.isnan(rows[:, 0]), 0]
+    if len(x) == len(rows):
+        return None
+
+    turns = 0
+    direction = 0      # 1 = forward, -1 = backward, 0 = not known yet
+    furthest = x[0]    # furthest point reached in this direction
+    for position in x:
+        if direction >= 0 and position > furthest:
+            direction = 1
+            furthest = position
+        elif direction <= 0 and position < furthest:
+            direction = -1
+            furthest = position
+        elif abs(position - furthest) > 0.03:
+            turns += 1
+            direction = -direction
+            furthest = position
+    return turns
 
 
-def test_shakes_like_the_real_robot():
-    """What the real robot did, 2026-12-27. motor_delay was tuned to match this."""
-    nothing = (0.0, 0.01)
-    # The usual gains are calm.
-    assert tilt_swing_deg(nothing, 0.178, 0.0042) < 1.0
-    # Strong gains shake it with nothing on top, but are calm with the bottle.
-    assert tilt_swing_deg(nothing, 0.35, 0.010) > 2.0
-    assert tilt_swing_deg(BOTTLE, 0.35, 0.010) < 1.0
-    # Without Kd it shakes violently but doesn't fall, even with a small push.
-    # (If it falls the swing is nan, which fails too.)
-    assert tilt_swing_deg(nothing, 0.178, 0.0) > 10.0
-    assert tilt_swing_deg(nothing, 0.178, 0.0, push=0.5) > 10.0
-    # Meanwhile it rolls back and forth 20-30 cm, but doesn't drive away.
-    x = standing_still(nothing, 0.178, 0.0)[:, 0]
-    assert x.max() - x.min() < 0.5
+NOTHING = (0.0, 0.01)
+ANY = (0, 1000)
+FALLS = None
+
+# Everything the real robot did, 2026-12-27 and 2026-12-29, judged by eye.
+# Gains are angle Kp, angle Kd, speed Kp, speed Ki.
+# Limits are (smallest, biggest): roll [cm], tilt swing [deg], fast shaking [deg].
+# Every run rolls about 4 cm because the gyro slowly drifts, so 5 cm means "stays put".
+REAL_ROBOT = [
+    # nothing on top                                                 roll        swing      shaking
+    ("usual gains: still",         NOTHING, (0.178, 0.0042, 15.8, 4.3), (0, 5),     (0, 0.6),  (0, 0.4)),
+    ("Kp 0.25: small wiggle",      NOTHING, (0.25, 0.007, 15.8, 4.3),   (0, 5),     ANY,       (0.5, 1.6)),
+    ("Kp 0.35 Kd 0.010: violent",  NOTHING, (0.35, 0.010, 15.8, 4.3),   (0, 6),     ANY,       (2, 6)),
+    ("Kd 0: violent, stays up",    NOTHING, (0.178, 0.0, 15.8, 4.3),    (15, 35),   (10, 40),  ANY),
+    ("Kp 0.35: vibrates",          NOTHING, (0.35, 0.0042, 15.8, 4.3),  (0, 5),     ANY,       (0.7, 2.5)),
+    ("Kp 0.5: shakes on the spot", NOTHING, (0.5, 0.0042, 15.8, 4.3),   (0, 10),    ANY,       (5, 12)),
+    ("Kd 0.0015: no jitter",       NOTHING, (0.178, 0.0015, 15.8, 4.3), (0, 5),     ANY,       (0, 0.6)),
+    ("Kd 0.016: rolls far",        NOTHING, (0.178, 0.016, 15.8, 4.3),  (120, 280), ANY,       ANY),
+    ("speed Kp 8: settles",        NOTHING, (0.178, 0.0042, 8.0, 4.3),  (0, 8),     ANY,       (0, 0.4)),
+    ("Kp 0.10: nearly still",      NOTHING, (0.10, 0.0042, 15.8, 4.3),  (0, 5),     (0, 0.6),  (0, 0.4)),
+    ("bottle gains",               NOTHING, (0.481, 0.0218, 18.6, 16.9), (0, 7),    ANY,       (0, 5)),
+    ("Kp 0.07: always falls",      NOTHING, (0.07, 0.0042, 15.8, 4.3),  FALLS,      FALLS,     FALLS),
+    ("speed Kp 5: always falls",   NOTHING, (0.178, 0.0042, 5.0, 4.3),  FALLS,      FALLS,     FALLS),
+    ("Kd 0.011: buzzes",           NOTHING, (0.178, 0.011, 15.8, 4.3),  (0, 40),    ANY,       (1.5, 5)),
+    ("Kp 0.10 Kd 0: settles",      NOTHING, (0.10, 0.0, 15.8, 4.3),     (0, 6),     (0, 1.0),  (0, 0.4)),
+    ("speed 8 / 10: settles",      NOTHING, (0.178, 0.0042, 8.0, 10.0), (0, 6),     (0, 1.0),  (0, 0.4)),
+    ("speed Ki 20: still",         NOTHING, (0.178, 0.0042, 15.8, 20.0), (0, 5),    (0, 0.8),  (0, 0.4)),
+    ("speed Kp 25: still",         NOTHING, (0.178, 0.0042, 25.0, 4.3), (0, 5),     (0, 0.6),  (0, 0.4)),
+    # a phone, then the full bottle
+    ("phone: no difference",       PHONE,   (0.178, 0.0042, 15.8, 4.3), (0, 5),     (0, 0.7),  (0, 0.4)),
+    ("Kp 0.10: falls",             BOTTLE,  (0.10, 0.0042, 15.8, 4.3),  FALLS,      FALLS,     FALLS),
+    ("usual gains: 10 cm sway",    BOTTLE,  (0.178, 0.0042, 15.8, 4.3), (7, 13),    ANY,       ANY),
+    ("Kp 0.25: 5 cm sway",         BOTTLE,  (0.25, 0.007, 15.8, 4.3),   (4, 8),     ANY,       ANY),
+    ("Kp 0.35: smaller sway",      BOTTLE,  (0.35, 0.010, 15.8, 4.3),   (0, 6),     ANY,       (0, 0.4)),
+    ("bottle gains: smallest",     BOTTLE,  (0.481, 0.0218, 18.6, 16.9), (0, 2.5),  ANY,       (0, 0.4)),
+    ("Kd 0: sways, no shaking",    BOTTLE,  (0.178, 0.0, 15.8, 4.3),    (7, 13),    ANY,       (0, 0.4)),
+    ("speed Ki 20: 8 cm sway",     BOTTLE,  (0.178, 0.0042, 15.8, 20.0), (6, 11),   ANY,       (0, 0.4)),
+    ("speed Kp 25: rocks hard",    BOTTLE,  (0.178, 0.0042, 25.0, 4.3), (8, 15),    (11, 20),  ANY),
+]
+
+
+def test_moves_like_the_real_robot():
+    """Run this after any change to physics.py. If one line fails, don't loosen it or
+    fix it by breaking another: it means the model is missing something."""
+    wrong = []
+    for name, payload, gains, roll_limits, swing_limits, shake_limits in REAL_ROBOT:
+        runs = []
+        for seed in range(1, 6):
+            runs.append(settled_run(payload, gains, seed))
+
+        fell = runs.count(None)
+        if roll_limits is FALLS:
+            if fell < len(runs):
+                wrong.append(f"{name}: only fell in {fell} of {len(runs)} runs")
+            continue
+        if fell > 0:
+            wrong.append(f"{name}: fell in {fell} of {len(runs)} runs")
+            continue
+
+        # The middle run of the five, so one unlucky run doesn't decide it.
+        roll, swing, shake = np.median(runs, axis=0)
+        for what, value, limits in (("roll", roll, roll_limits), ("swing", swing, swing_limits),
+                                    ("shaking", shake, shake_limits)):
+            if not limits[0] <= value <= limits[1]:
+                wrong.append(f"{name}: {what} {value:.2f}, should be {limits}")
+
+    # Without Kd the real robot also survives a small push.
+    for seed in range(1, 6):
+        if settled_run(NOTHING, (0.178, 0.0, 15.8, 4.3), seed, push=0.5) is None:
+            wrong.append(f"Kd 0 with a small push: fell (seed {seed})")
+
+    # With Kp 0.07 it sways a few times, further each time, then falls.
+    for seed in range(1, 6):
+        turns = turns_before_falling((0.07, 0.0042, 15.8, 4.3), seed)
+        if turns is None or turns < 3:
+            wrong.append(f"Kp 0.07: turned {turns} times before falling, should be 3 or more")
+
+    # A push in either direction, looking from 6 s after it.
+    for push in (1.0, -1.0):
+        for seed in range(1, 6):
+            run = settled_run(NOTHING, (0.10, 0.0, 15.8, 4.3), seed, push)
+            if run is None or run[2] > 0.4:
+                wrong.append(f"Kp 0.10 Kd 0: still rocking after a {push} N push: {run}")
+            run = settled_run(NOTHING, (0.178, 0.0042, 8.0, 10.0), seed, push)
+            if run is None or run[0] > 6:
+                wrong.append(f"speed 8 / 10: still swaying after a {push} N push: {run}")
+    assert not wrong, "\n      ".join([""] + wrong)
 
 
 def test_firmware_network_matches_python():

@@ -20,13 +20,12 @@ from physics import NoiseParams, RobotParams, RobotPhysics
 PLANT_FIELDS = ("body_mass", "wheel_mass", "wheel_radius", "com_height", "body_inertia",
                 "wheel_inertia", "rotor_inertia", "stall_torque", "no_load_speed", "friction", "imu_height",
                 "push_height", "imu_mount_offset_deg", "accel_noise_g", "gyro_noise_dps",
-                "gyro_bias_max_dps", "gyro_bias_walk_dps", "coulomb_torque",
-                "motor_delay", "imu_lag")
+                "gyro_bias_max_dps", "gyro_bias_walk_dps", "small_duty_boost",
+                "boost_range", "dry_friction", "rolling_resistance", "motor_delay")
 SCENARIO_FIELDS = ("seed", "initial_tilt_deg", "push1_time", "push1_force", "push2_time",
                    "push2_force", "push_duration", "duration", "target_speed")
 GAIN_FIELDS = ("angle_kp", "angle_kd", "speed_kp", "speed_ki")
-RESULT_FIELDS = ("x2", "v2", "theta2", "duty2", "fell", "max_tilt_deg", "quiet_tilt_rms_deg",
-                 "chatter", "final_x", "final_v", "survived")
+RESULT_FIELDS = ("x2", "v2", "theta2", "duty2", "fell", "shake", "survived")
 
 _lib = None
 _pool = ThreadPoolExecutor(os.cpu_count())
@@ -119,25 +118,18 @@ def add_payload(params: RobotParams, mass, height):
     payload_inertia = mass * height ** 2 / 12 + mass * (payload_com - total_com) ** 2
 
     return replace(params, body_mass=total_mass, com_height=total_com,
-                   body_inertia=body_inertia + payload_inertia)
+                   body_inertia=body_inertia + payload_inertia,
+                   dry_friction=params.dry_friction + params.load_friction * mass)
 
 
-def plant_row(params: RobotParams, noise: NoiseParams = NoiseParams(), **extras):
-    """All settings of one robot as a list, in PLANT_FIELDS order for C++.
-    extras: effects physics.py leaves out (last fields of PLANT_FIELDS), default 0."""
-    for name in extras:
-        assert name in PLANT_FIELDS, f"unknown setting: {name}"
-
+def plant_row(params: RobotParams, noise: NoiseParams = NoiseParams()):
+    """All settings of one robot as a list, in PLANT_FIELDS order for C++."""
     row = []
     for name in PLANT_FIELDS:
-        if name in extras:
-            row.append(extras[name])
-        elif hasattr(params, name):      # a robot setting, e.g. body_mass
+        if hasattr(params, name):      # a robot setting, e.g. body_mass
             row.append(getattr(params, name))
-        elif hasattr(noise, name):       # a sensor setting, e.g. gyro_noise_dps
+        else:                            # a sensor setting, e.g. gyro_noise_dps
             row.append(getattr(noise, name))
-        else:                            # an extra that wasn't given: switched off
-            row.append(0.0)
     return row
 
 

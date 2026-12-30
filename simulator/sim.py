@@ -113,7 +113,7 @@ class SimulatorApp:
         fig.text(0.04, 0.33, "Inner loop: tilt angle -> motor duty", weight="bold")
         self.s_akp = slider(0.07, 0.29, "Kp", 0.0, 0.6, ag.kp, "%.3f")
         self.s_aki = slider(0.07, 0.25, "Ki", 0.0, 1.0, ag.ki, "%.3f")
-        self.s_akd = slider(0.07, 0.21, "Kd", 0.0, 0.015, ag.kd, "%.4f")
+        self.s_akd = slider(0.07, 0.21, "Kd", 0.0, 0.03, ag.kd, "%.4f")
 
         fig.text(0.37, 0.33, "Outer loop: wheel speed -> target tilt", weight="bold")
         self.s_skp = slider(0.40, 0.29, "Kp", 0.0, 40.0, sg.kp, "%.1f")

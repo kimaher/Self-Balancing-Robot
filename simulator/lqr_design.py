@@ -10,6 +10,7 @@ checked in the full simulation.
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
 from scipy.linalg import expm, solve_discrete_are
@@ -21,7 +22,12 @@ DT = 0.005  # control period (must match config::DT)
 
 def linearise(physics):
     """Numerically linearise  d/dt [x, v, theta, theta_rate] = A s + B duty
-    around standing still and upright."""
+    around standing still and upright. Leaves out friction, which has no
+    straight-line version (it flips direction at standstill), and the extra push at
+    small duties, which would make b look almost twice as big as it is for larger moves."""
+    physics = RobotPhysics(replace(physics.p, dry_friction=0.0, rolling_resistance=0.0,
+                                   small_duty_boost=0.0))
+
     def f(s, duty):
         _x, v, th, thd = s
         acc, th_acc = physics.accelerations(v, th, thd, duty, 0.0)
