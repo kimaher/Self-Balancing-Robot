@@ -28,7 +28,7 @@ bottle off and it adapts back.
 - **Neural network gain scheduling:** 60 weights turn the measurement into four controller gains
 - **The same C++ in simulation and on the robot:** the control code is hardware-independent
 - **A simulator matched to the real robot:** it is checked against 27 gain and load combinations tried on the hardware
-- **Small:** about 33 KB of flash and 4 KB of RAM for the whole program, including the kit's drivers
+- **Small:** about 39 KB of flash and 10 KB of RAM for the whole program, including FreeRTOS and the kit's drivers
 
 ## Results
 
@@ -108,48 +108,51 @@ tips past 40°, an IMU read fails or the battery is low.
 
 ## What runs when
 
-There is no operating system. One interrupt does the balancing, and the main loop does
-everything that can wait.
+The firmware runs on FreeRTOS. Each job is its own task, and a more important task always
+takes over from a less important one:
 
-**At start-up**, `main()` sets up the hardware, calls `balance_init()` to create the
-controller and the tuner, and then turns on the IMU interrupt. The motors stay off until
-KEY1 is pressed.
+| Task | Priority | Runs | Job |
+|---|---|---|---|
+| `control` | 4 (highest) | every 5 ms, woken by the IMU | Balances the robot |
+| `tuner` | 3 | when a new sample arrives | Watches for shaking or swaying, measures the load, picks gains |
+| `monitor` | 2 | every 10 ms | Battery voltage, LED, buzzer, ultrasonic sensor |
+| `display` | 1 (lowest) | about every 100 ms | KEY1, OLED, Bluetooth |
 
-**Every 5 ms**, the IMU signals that new data is ready. This interrupt can pause the main
-loop at any point:
+**Balancing.** The IMU interrupt only wakes the control task, which then does the work:
 
 ```
-EXTI15_10_IRQHandler()               IMU data-ready pin
-└─ balance_tick()
+EXTI15_10_IRQHandler()                    IMU data-ready pin, every 5 ms
+└─ balance_tick()                         wakes control_task()
+
+control_task()
+└─ controlStep()
    ├─ BalanceController::step()
    │  ├─ readImu(), readEncoders()
    │  ├─ ComplementaryFilter::update()    tilt
    │  ├─ speed Pid::update()              every 4th tick: target tilt
    │  ├─ angle Pid::update()              motor duty
    │  └─ setMotorPwm()
-   └─ save this tick's sample in the ring buffer
+   └─ xQueueSend()                        this tick's sample, for the tuner
 ```
 
-**In the main loop**, whenever the interrupt isn't running:
+**Tuning.** The tuner sleeps until a sample arrives in the queue:
 
 ```
-while (1)
-├─ Bluetooth messages                     Yahboom's code
-├─ tuner_poll()
-│  ├─ GainTuner::addSample()              for every sample waiting in the buffer
-│  │  ├─ watch()                          shaking or swaying for too long?
-│  │  └─ measure()                        only during a wiggle
-│  │     ├─ LoadEstimator::addSample()    adds one equation
-│  │     ├─ LoadEstimator::estimate()     at the end: solves for b
-│  │     └─ networkGains()                b -> four new gains
-│  ├─ useTunerGains()                     only if the gains changed
-│  └─ setTargetSpeed()                    makes the robot wiggle, otherwise 0
-└─ update the OLED
+tuner_task()
+├─ xQueueReceive()                        waits for the next sample
+├─ GainTuner::addSample()
+│  ├─ watch()                             shaking or swaying for too long?
+│  └─ measure()                           only during a wiggle
+│     ├─ LoadEstimator::addSample()       adds one equation
+│     ├─ LoadEstimator::estimate()        at the end: solves for b
+│     └─ networkGains()                   b -> four new gains
+├─ useTunerGains()                        only if the gains changed
+└─ setTargetSpeed()                       makes the robot wiggle, otherwise 0
 ```
 
-The ring buffer holds 64 samples (0.32 s), so a slow screen update doesn't lose any data.
-Two hardware timers count the encoder pulses, so the code never handles them one by one. A 10 ms
-timer interrupt (`TIM6`, Yahboom's code, lower priority) measures the battery voltage.
+The slow work, like drawing on the OLED, has the lowest priority, so it can't hold up the
+balancing. If the IMU goes silent for 20 ms, the control task turns the motors off. All tasks
+and the queue use static memory, so the RAM use is known at build time.
 
 ## Engineering challenges
 
@@ -160,9 +163,9 @@ timer interrupt (`TIM6`, Yahboom's code, lower priority) measures the battery vo
   made it unnecessary.
 - **Telling a push from a bad gain.** Both make the robot move. How long the movement lasts
   separates them better than how big it is.
-- **Keeping the 200 Hz loop on time.** The control interrupt only stores samples in a ring
-  buffer. The slower maths runs in the main loop, and new gains are applied with that
-  interrupt briefly disabled so the controller never sees a half-updated set.
+- **Keeping the 200 Hz loop on time.** Balancing has the highest priority and passes its
+  samples to the tuner through a queue. New gains are applied inside a short critical
+  section, so the controller never sees a half-updated set.
 - **Making the simulator honest.** It only became useful for tuning after I modelled the motor
   delay, small-signal motor response, gearbox friction and rolling resistance.
 
@@ -195,12 +198,17 @@ python train_gain_network.py          # retrains the network
 Built for the Yahboom STM32 balance car (STM32F103RCT6, MPU6050, two geared motors with
 encoders). Yahboom's kit code isn't included here.
 
-1. Add all `.cpp` files from `firmware/core/` and `firmware/yahboom/` to the kit's Keil
-   project, and both folders to its include paths.
-2. Call `balance_tick()` from the MPU6050 data-ready interrupt (200 Hz) in place of the kit's
+1. Download [FreeRTOS kernel V11.3.4](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.3.4)
+   and copy these into a new folder `firmware/freertos/`: `tasks.c`, `queue.c`, `list.c`, the
+   `include` folder, and `port.c` and `portmacro.h` from `portable/GCC/ARM_CM3`.
+2. Exclude three kit files from its Keil project: `USER/main.c`, `USER/stm32f10x_it.c` and
+   `BSP/Delay/delay.c`. The versions here, and FreeRTOS, replace them.
+3. Add all `.cpp` files from `firmware/core/`, all `.c` and `.cpp` files from
+   `firmware/yahboom/`, and all `.c` files from `firmware/freertos/`.
+4. Add `firmware/core`, `firmware/yahboom`, `firmware/freertos` and
+   `firmware/freertos/include` to the include paths.
+5. Call `balance_tick()` from the MPU6050 data-ready interrupt (200 Hz) in place of the kit's
    own control code.
-3. In `main.c`, call `balance_init()` after `bsp_init()` and before `MPU6050_EXTI_Init()`.
-4. Call `tuner_poll(&b, &shake, &sway)` in the main loop at least every 0.3 s.
 
 To use another robot, implement the three functions in
 [robot_hardware.h](firmware/core/robot_hardware.h): read the IMU, read the encoders, set the
@@ -211,7 +219,7 @@ motors. The robot's measurements, the simulator model and the network then need 
 | Path | Contents |
 |---|---|
 | `firmware/core/` | Controller, filter, load estimator, gain network and tuner |
-| `firmware/yahboom/` | Hardware layer for the robot, plus motor test programs |
+| `firmware/yahboom/` | Hardware layer and FreeRTOS tasks for the robot, plus motor test programs |
 | `firmware/sim/` | Connects the same C++ to Python |
 | `simulator/` | Physics, interactive simulator, training and evaluation |
 | `simulator/tests/` | Automated tests |
@@ -222,4 +230,4 @@ motors. The robot's measurements, the simulator model and the network then need 
 - The motor command isn't corrected for battery voltage yet, so the robot behaves slightly
   differently on low battery.
 - The network was trained for loads up to 1.6 kg.
-- Next: battery compensation, and moving the control and tuning work into FreeRTOS tasks.
+- Next: battery compensation.

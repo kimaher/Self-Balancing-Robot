@@ -1,4 +1,6 @@
 simulator/build/
+# FreeRTOS kernel, downloaded separately (see README.md)
+firmware/freertos/
 __pycache__/
 *.pyc
 # STM32CubeIDE build output

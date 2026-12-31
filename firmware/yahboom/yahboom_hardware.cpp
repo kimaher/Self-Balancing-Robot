@@ -18,10 +18,14 @@
 
 extern "C" {
 #include "stm32f10x.h"
+#include "FreeRTOS.h"
+#include "queue.h"
+#include "task.h"
 
 // From Yahboom's code (all plain C).
+void MPU6050_EXTI_Init(void);
 int i2cRead(uint8_t addr, uint8_t reg, uint8_t len, uint8_t* buf);
-extern float battery;          // volts, updated once a second by TIM6
+extern float battery;          // volts, updated every 1.5 s by monitor_task()
 extern unsigned char Stop_Flag;  // 1 until KEY1 is pressed
 extern float Angle_Balance;    // shown on the OLED by main()
 
@@ -149,13 +153,6 @@ public:
         TIM8->CCR4 = backward;
     }
 
-    void stop() {
-        TIM8->CCR1 = 0;
-        TIM8->CCR2 = 0;
-        TIM8->CCR3 = 0;
-        TIM8->CCR4 = 0;
-    }
-
 private:
     int32_t leftTotal_;
     int32_t rightTotal_;
@@ -173,30 +170,28 @@ BalanceController* g_controller = nullptr;
 alignas(GainTuner) unsigned char g_tunerStorage[sizeof(GainTuner)];
 GainTuner* g_tuner = nullptr;
 
-// ---- Samples on their way from the 200 Hz interrupt to the main loop ----
-// The tuner's maths would take too long in the interrupt, so balance_tick() only
-// saves the numbers here and tuner_poll() works through them.
+// ---- Samples on their way from control_task() to tuner_task() ----
 struct TickSample {
+    bool first;  // the first one since it started balancing
     float tiltDeg;
     float tiltRateDps;
     float duty;
     int32_t leftCounts;
     int32_t rightCounts;
 };
-constexpr uint32_t BUFFER_SIZE = 64;  // 0.32 s
-TickSample g_samples[BUFFER_SIZE];    // when full, starts again at the front
-volatile uint32_t g_written = 0;      // samples saved so far, only the interrupt changes it
-uint32_t g_read = 0;                  // samples used so far, only the main loop changes it
-volatile bool g_startOver = true;     // it isn't balancing, so there is nothing to measure
+constexpr UBaseType_t QUEUE_LENGTH = 32;  // 0.16 s
+uint8_t g_queueStorage[QUEUE_LENGTH * sizeof(TickSample)];
+StaticQueue_t g_queueMemory;
+QueueHandle_t g_samples = nullptr;
+
+TaskHandle_t g_controlTask = nullptr;
+
+// No IMU signal for this long means it is broken: it should come every 5 ms.
+constexpr TickType_t IMU_TIMEOUT = pdMS_TO_TICKS(20);
 
 // On the real robot the wiggle measures b a bit too close to 0: about -170 for the bare
 // robot, but the gains for -189 are the ones that worked best.
 constexpr float B_CORRECTION = 1.0f;
-
-// Stops the compiler from moving memory reads and writes past this point.
-inline void keepMemoryOrder() {
-    __asm volatile("" ::: "memory");
-}
 
 }  // namespace
 
@@ -207,73 +202,96 @@ extern "C" void balance_init(void) {
     g_hardware = new (g_hardwareStorage) YahboomHardware();
     g_controller = new (g_controllerStorage) BalanceController();
     g_tuner = new (g_tunerStorage) GainTuner(B_CORRECTION);
-    g_hardware->stop();
+    g_samples = xQueueCreateStatic(QUEUE_LENGTH, sizeof(TickSample), g_queueStorage,
+                                   &g_queueMemory);
+    motors_off();
 }
 
+extern "C" void motors_off(void) {
+    TIM8->CCR1 = 0;
+    TIM8->CCR2 = 0;
+    TIM8->CCR3 = 0;
+    TIM8->CCR4 = 0;
+}
+
+// ---- Balancing ----
+
 extern "C" void balance_tick(void) {
-    if (g_controller == nullptr) {
-        return;
-    }
-    // Motors stay off until KEY1. The controller starts calibrating on the
-    // first tick after that, so hold the robot still and upright when you
-    // press it: ~1 s gyro calibration, then 0.5 s within 5 deg arms it.
-    if (Stop_Flag) {
-        g_hardware->stop();
-        return;
-    }
+    BaseType_t switchNow = pdFALSE;
+    vTaskNotifyGiveFromISR(g_controlTask, &switchNow);
+    portYIELD_FROM_ISR(switchNow);  // go straight to control_task(), not back to the old task
+}
+
+// One control step, and its numbers for the tuner.
+static void controlStep() {
+    static bool wasBalancing = false;
 
     g_controller->step(*g_hardware);
     g_telemetry = g_controller->telemetry();
     Angle_Balance = g_telemetry.angleDeg;
 
     if (g_controller->state() != ControllerState::Balancing) {
-        g_startOver = true;
+        wasBalancing = false;
         return;
     }
     const EncoderData counts = g_hardware->lastEncoders();
-    g_samples[g_written % BUFFER_SIZE] =
-        TickSample{g_telemetry.angleDeg, g_telemetry.gyroRateDps, g_telemetry.motorDuty,
-                   counts.leftCounts, counts.rightCounts};
-    keepMemoryOrder();  // the sample must be complete before it is counted
-    g_written = g_written + 1;
+    const TickSample sample = {!wasBalancing, g_telemetry.angleDeg, g_telemetry.gyroRateDps,
+                               g_telemetry.motorDuty, counts.leftCounts, counts.rightCounts};
+    wasBalancing = true;
+    // 0 = don't wait if the queue is full. Balancing is more important than tuning.
+    xQueueSend(g_samples, &sample, 0);
 }
 
-// Give the tuner's gains to the controller, with the balance interrupt off so that
-// step() never sees half old and half new gains.
+extern "C" void control_task(void*) {
+    g_controlTask = xTaskGetCurrentTaskHandle();
+    MPU6050_EXTI_Init();  // from here on the IMU calls balance_tick() every 5 ms
+
+    while (true) {
+        const uint32_t imuSignals = ulTaskNotifyTake(pdTRUE, IMU_TIMEOUT);
+
+        // Motors stay off until KEY1. The controller starts calibrating on the
+        // first tick after that, so hold the robot still and upright when you
+        // press it: ~1 s gyro calibration, then 0.5 s within 5 deg arms it.
+        if (imuSignals == 0 || Stop_Flag) {
+            motors_off();
+        } else {
+            controlStep();
+        }
+    }
+}
+
+// ---- Tuning ----
+
+// Give the tuner's gains to the controller. control_task() can't run inside the critical
+// section, so step() never sees half old and half new gains.
 static void useTunerGains() {
     const CascadeGains gains = g_tuner->gains();
-    NVIC_DisableIRQ(EXTI15_10_IRQn);
+    taskENTER_CRITICAL();
     g_controller->setAngleGains(gains.angle);
     g_controller->setSpeedGains(gains.speed);
-    NVIC_EnableIRQ(EXTI15_10_IRQn);
+    taskEXIT_CRITICAL();
 }
 
-extern "C" int tuner_poll(float* b, float* shake, float* sway) {
-    if (g_tuner == nullptr) {
-        return 0;
-    }
-    if (g_startOver) {
-        g_startOver = false;
-        g_read = g_written;
-        g_tuner->reset();
-        useTunerGains();
-    }
-    // The main loop was so slow that samples were overwritten: skip them.
-    if (g_written - g_read >= BUFFER_SIZE) {
-        g_read = g_written;
-    }
+extern "C" void tuner_task(void*) {
+    useTunerGains();
 
-    while (g_read != g_written) {
-        keepMemoryOrder();
-        const TickSample sample = g_samples[g_read % BUFFER_SIZE];
-        g_read++;
+    while (true) {
+        TickSample sample;
+        xQueueReceive(g_samples, &sample, portMAX_DELAY);  // sleeps until there is one
+
+        if (sample.first) {
+            g_tuner->reset();
+            useTunerGains();
+        }
         if (g_tuner->addSample(sample.tiltDeg, sample.tiltRateDps, sample.duty,
                                sample.leftCounts, sample.rightCounts)) {
             useTunerGains();
         }
+        g_controller->setTargetSpeed(g_tuner->wiggleSpeed());
     }
-    g_controller->setTargetSpeed(g_tuner->wiggleSpeed());
+}
 
+extern "C" int tuner_status(float* b, float* shake, float* sway) {
     *b = g_tuner->b();
     *shake = g_tuner->shake();
     *sway = g_tuner->sway();
