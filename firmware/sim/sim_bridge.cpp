@@ -5,7 +5,7 @@
 #include "../core/balance_controller.h"
 #include "../core/config.h"
 #include "../core/gain_network.h"
-#include "../core/load_estimator.h"
+#include "../core/gain_tuner.h"
 
 #if defined(_WIN32)
 #define SIM_API extern "C" __declspec(dllexport)
@@ -37,8 +37,8 @@ public:
 
 static SimHardware g_hardware;
 static BalanceController g_controller;
-static LoadEstimator g_estimator;
-static bool g_measuring = false;
+static GainTuner g_tuner;
+static bool g_tuning = false;
 
 struct SimConstants {
     float loopDt;
@@ -58,14 +58,14 @@ SIM_API void sim_get_constants(SimConstants* out) {
 SIM_API void sim_init(void) {
     g_hardware = SimHardware();
     g_controller = BalanceController();
-    g_measuring = false;
+    g_tuning = false;
 }
 
 // Restart (recalibrate) but keep the current gains.
 SIM_API void sim_reset(void) {
     g_hardware = SimHardware();
     g_controller.reset();
-    g_measuring = false;
+    g_tuning = false;
 }
 
 SIM_API void sim_set_imu(float ax, float ay, float az, float gx, float gy, float gz) {
@@ -81,41 +81,42 @@ SIM_API void sim_set_encoders(int32_t left, int32_t right) {
     g_hardware.encoders = EncoderData{left, right};
 }
 
-SIM_API void sim_step(void) {
-    if (g_measuring) {
-        g_controller.setTargetSpeed(g_estimator.wiggleSpeed());
-    }
-    g_controller.step(g_hardware);
-    if (!g_measuring) {
-        return;
-    }
+static void useTunerGains() {
+    g_controller.setAngleGains(g_tuner.gains().angle);
+    g_controller.setSpeedGains(g_tuner.gains().speed);
+}
 
-    const ControllerTelemetry now = g_controller.telemetry();
+static void tune() {
     if (g_controller.state() != ControllerState::Balancing) {
-        g_estimator.reset();  // not started yet, or fell over: begin again
+        g_tuner.reset();
+        useTunerGains();
         return;
     }
-    g_estimator.addSample(now.angleDeg, now.gyroRateDps, now.motorDuty,
-                          g_hardware.encoders.leftCounts, g_hardware.encoders.rightCounts);
-    if (g_estimator.done()) {
-        g_controller.setTargetSpeed(0.0f);
-        g_measuring = false;
+    const ControllerTelemetry now = g_controller.telemetry();
+    if (g_tuner.addSample(now.angleDeg, now.gyroRateDps, now.motorDuty,
+                          g_hardware.encoders.leftCounts, g_hardware.encoders.rightCounts)) {
+        useTunerGains();
     }
 }
 
-// Start wiggling to measure (a, b). Takes 4.5 s of balancing.
-SIM_API void sim_start_measuring(void) {
-    g_estimator.reset();
-    g_measuring = true;
+// Let the robot find its own gains from now on.
+SIM_API void sim_start_tuning(void) {
+    g_tuner.reset();
+    useTunerGains();
+    g_tuning = true;
 }
 
-SIM_API int32_t sim_is_measuring(void) {
-    return g_measuring ? 1 : 0;
+SIM_API void sim_get_tuner(float* b, float* shake, int32_t* settled) {
+    *b = g_tuner.b();
+    *shake = g_tuner.shake();
+    *settled = g_tuner.settled() ? 1 : 0;
 }
 
-// Returns 0 if there is no usable estimate (yet).
-SIM_API int32_t sim_estimate_load(float* a, float* b) {
-    return g_estimator.estimate(*a, *b) ? 1 : 0;
+SIM_API void sim_step(void) {
+    g_controller.step(g_hardware);
+    if (g_tuning) {
+        tune();
+    }
 }
 
 SIM_API void sim_get_motor_pwm(float* left, float* right) {

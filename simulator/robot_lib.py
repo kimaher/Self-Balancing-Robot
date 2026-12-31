@@ -89,9 +89,8 @@ class RobotController:
             "sim_set_filter_alpha": ([f], None),
             "sim_get_filter_alpha": ([], f),
             "sim_set_target_speed": ([f], None),
-            "sim_start_measuring":  ([], None),
-            "sim_is_measuring":     ([], i32),
-            "sim_estimate_load":    ([fp, fp], i32),
+            "sim_start_tuning":     ([], None),
+            "sim_get_tuner":        ([fp, fp, ctypes.POINTER(i32)], None),
             "sim_network_gains":    ([f, f, ctypes.POINTER(PidGains), ctypes.POINTER(PidGains)], i32),
         }
         for name, (argtypes, restype) in signatures.items():
@@ -147,19 +146,15 @@ class RobotController:
     def set_target_speed(self, speed_mps):
         self._lib.sim_set_target_speed(speed_mps)
 
-    def start_measuring(self):
-        """Wiggle for 4.5 s to find out what is standing on the robot."""
-        self._lib.sim_start_measuring()
+    def start_tuning(self):
+        """Let the robot find its own gains (firmware/core/gain_tuner.h)."""
+        self._lib.sim_start_tuning()
 
-    def is_measuring(self):
-        return self._lib.sim_is_measuring() == 1
-
-    def estimate_load(self):
-        """The firmware's estimate of (a, b), or None if it has none."""
-        a, b = ctypes.c_float(), ctypes.c_float()
-        if not self._lib.sim_estimate_load(ctypes.byref(a), ctypes.byref(b)):
-            return None
-        return a.value, b.value
+    def tuner(self):
+        """(guess of b, shake, settled) of the gain tuner."""
+        b, shake, settled = ctypes.c_float(), ctypes.c_float(), ctypes.c_int32()
+        self._lib.sim_get_tuner(ctypes.byref(b), ctypes.byref(shake), ctypes.byref(settled))
+        return b.value, shake.value, settled.value == 1
 
     def network_gains(self, a, b):
         """Firmware gain network: (angle Gains, speed Gains), or None if it

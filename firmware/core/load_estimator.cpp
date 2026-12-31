@@ -11,17 +11,8 @@ constexpr float MOTOR_DELAY_TICKS = 0.0136f / config::DT;  // 2.72
 constexpr float SMALL_DUTY_BOOST = 0.031f;  // small duties push harder than expected
 constexpr float BOOST_RANGE = 0.034f;
 
-// ---- Measurement ----
-constexpr uint32_t SKIP_SAMPLES = 300;  // 1.5 s to let go of the robot and let it settle
-constexpr uint32_t MEASURE_SAMPLES = 600;  // 3 s
-constexpr uint32_t MIN_SAMPLES = 200;      // 1 s before the first estimate
-
-// No load in the sim gives an a above 110. Higher means somebody pushed the robot.
-constexpr float MAX_A = 1150.0f;
-
-// Quicker changes of direction give a worse a.
-constexpr float WIGGLE_SPEED_MPS = 0.08f;
-constexpr uint32_t WIGGLE_TICKS = 80;  // change direction every 0.4 s
+constexpr uint32_t SKIP_SAMPLES = 20;  // until history_ and lastDuties_ are full
+constexpr uint32_t MIN_SAMPLES = 200;  // 1 s of equations before the first estimate
 
 }  // namespace
 
@@ -48,24 +39,8 @@ void LoadEstimator::reset() {
     }
 }
 
-bool LoadEstimator::done() const {
-    return samples_ >= SKIP_SAMPLES + MEASURE_SAMPLES;
-}
-
-float LoadEstimator::wiggleSpeed() const {
-    if (done()) {
-        return 0.0f;
-    }
-    const bool forward = (samples_ / WIGGLE_TICKS) % 2 == 1;
-    return 0.0f;
-    //return forward ? WIGGLE_SPEED_MPS : -WIGGLE_SPEED_MPS;
-}
-
 void LoadEstimator::addSample(float tiltDeg, float tiltRateDps, float duty,
                               int32_t leftCounts, int32_t rightCounts) {
-    if (done()) {
-        return;
-    }
     if (samples_ == 0) {
         firstLeftCounts_ = leftCounts;
         firstRightCounts_ = rightCounts;
@@ -136,7 +111,7 @@ void LoadEstimator::addEquation() {
 
 // Least squares says the best fit solves  inputSums * unknowns = answerSums:
 // five equations with five unknowns, solved the way you would by hand.
-bool LoadEstimator::estimate(float& a, float& b) const {
+bool LoadEstimator::estimate(float& b) const {
     if (samples_ < SKIP_SAMPLES + MIN_SAMPLES) {
         return false;
     }
@@ -174,10 +149,9 @@ bool LoadEstimator::estimate(float& a, float& b) const {
 
     // Tipping over must speed itself up, and driving forward must tip it back.
     // Written so that NaN fails too.
-    if (!(newA > 0.0f && newA < MAX_A && newB < 0.0f)) {
+    if (!(newA > 0.0f && newB < 0.0f)) {
         return false;
     }
-    a = newA;
     b = newB;
     return true;
 }

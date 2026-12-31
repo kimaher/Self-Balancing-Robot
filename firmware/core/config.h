@@ -44,7 +44,7 @@ constexpr float SPEED_INTEGRAL_LIMIT = 6.0f;  // deg
 
 // Angle loop: deg -> duty. D term uses the gyro rate directly.
 // Kd above ~0.005 makes the duty chatter at 100 Hz (loop-rate limit).
-constexpr float ANGLE_KP = 0.0178f;
+constexpr float ANGLE_KP = 0.178f;
 constexpr float ANGLE_KI = 0.0f;
 constexpr float ANGLE_KD = 0.0042f;
 
