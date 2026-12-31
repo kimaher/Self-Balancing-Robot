@@ -13,11 +13,14 @@ void balance_init(void);
 // Call from the MPU6050 data-ready interrupt (EXTI15_10_IRQHandler), 200 Hz.
 void balance_tick(void);
  
-// Call from the while(1) loop in main(), at least every 0.3 s. Makes the robot
-// wiggle for 4.5 s after it starts balancing, to measure what is standing on it.
-// Returns 1 and sets a and b once it knows (see load_estimator.h), otherwise 0.
-// Doesn't change the gains.
-int estimator_poll(float* a, float* b);
+// Call from the while(1) loop in main(), at least every 0.3 s. If the robot
+// shakes for 4 s or sways for 8 s, it wiggles for 3.5 s to measure what is standing on it and
+// uses the gains for that (see gain_tuner.h) instead of the ones in config.h.
+// Returns 0 while it is wiggling, otherwise 1.
+// b: what the gains are for. shake: how much it shakes, above 1.5 is too much.
+// sway: how far the wheels rolled in the last second [cm], above 2 is too much. It is
+// updated once a second and stands still during the wiggle.
+int tuner_poll(float* b, float* shake, float* sway);
  
 #ifdef __cplusplus
 }

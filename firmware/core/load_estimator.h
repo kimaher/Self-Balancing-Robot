@@ -36,7 +36,7 @@ public:
     void addSample(float tiltDeg, float tiltRateDps, float duty,
                    int32_t leftCounts, int32_t rightCounts);
 
-    // True once there is enough data for a good answer (4.5 s).
+    // True once there is enough data for a good answer (3.5 s).
     bool done() const;
 
     // Target speed that makes the robot wiggle, 0 when done [m/s].

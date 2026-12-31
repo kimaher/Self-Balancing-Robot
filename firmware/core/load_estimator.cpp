@@ -12,7 +12,7 @@ constexpr float SMALL_DUTY_BOOST = 0.031f;  // small duties push harder than exp
 constexpr float BOOST_RANGE = 0.034f;
 
 // ---- Measurement ----
-constexpr uint32_t SKIP_SAMPLES = 300;  // 1.5 s to let go of the robot and let it settle
+constexpr uint32_t SKIP_SAMPLES = 100;  // 0.5 s to get the wiggle going
 constexpr uint32_t MEASURE_SAMPLES = 600;  // 3 s
 constexpr uint32_t MIN_SAMPLES = 200;      // 1 s before the first estimate
 
@@ -20,8 +20,8 @@ constexpr uint32_t MIN_SAMPLES = 200;      // 1 s before the first estimate
 constexpr float MAX_A = 1150.0f;
 
 // Quicker changes of direction give a worse a.
-constexpr float WIGGLE_SPEED_MPS = 0.08f;
-constexpr uint32_t WIGGLE_TICKS = 80;  // change direction every 0.4 s
+constexpr float WIGGLE_SPEED_MPS = 0.12f;
+constexpr uint32_t WIGGLE_TICKS = 54;  // change direction every 0.27 s
 
 }  // namespace
 
@@ -57,8 +57,7 @@ float LoadEstimator::wiggleSpeed() const {
         return 0.0f;
     }
     const bool forward = (samples_ / WIGGLE_TICKS) % 2 == 1;
-    return 0.0f;
-    //return forward ? WIGGLE_SPEED_MPS : -WIGGLE_SPEED_MPS;
+    return forward ? WIGGLE_SPEED_MPS : -WIGGLE_SPEED_MPS;
 }
 
 void LoadEstimator::addSample(float tiltDeg, float tiltRateDps, float duty,

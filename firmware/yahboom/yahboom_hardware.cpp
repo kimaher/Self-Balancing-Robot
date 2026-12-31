@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 #include "balance_controller.h"
-#include "load_estimator.h"
+#include "gain_tuner.h"
 #include "yahboom_hardware.h"
 
 extern "C" {
@@ -169,13 +169,13 @@ private:
 alignas(YahboomHardware) unsigned char g_hardwareStorage[sizeof(YahboomHardware)];
 alignas(BalanceController) unsigned char g_controllerStorage[sizeof(BalanceController)];
 YahboomHardware* g_hardware = nullptr;
-alignas(LoadEstimator) unsigned char g_estimatorStorage[sizeof(LoadEstimator)];
 BalanceController* g_controller = nullptr;
-LoadEstimator* g_estimator = nullptr;
+alignas(GainTuner) unsigned char g_tunerStorage[sizeof(GainTuner)];
+GainTuner* g_tuner = nullptr;
 
 // ---- Samples on their way from the 200 Hz interrupt to the main loop ----
-// The estimator's maths would take too long in the interrupt, so balance_tick() only
-// saves the numbers here and estimator_poll() works through them.
+// The tuner's maths would take too long in the interrupt, so balance_tick() only
+// saves the numbers here and tuner_poll() works through them.
 struct TickSample {
     float tiltDeg;
     float tiltRateDps;
@@ -188,6 +188,10 @@ TickSample g_samples[BUFFER_SIZE];    // when full, starts again at the front
 volatile uint32_t g_written = 0;      // samples saved so far, only the interrupt changes it
 uint32_t g_read = 0;                  // samples used so far, only the main loop changes it
 volatile bool g_startOver = true;     // it isn't balancing, so there is nothing to measure
+
+// On the real robot the wiggle measures b a bit too close to 0: about -170 for the bare
+// robot, but the gains for -189 are the ones that worked best.
+constexpr float B_CORRECTION = 1.0f;
 
 // Stops the compiler from moving memory reads and writes past this point.
 inline void keepMemoryOrder() {
@@ -202,7 +206,7 @@ ControllerTelemetry g_telemetry;
 extern "C" void balance_init(void) {
     g_hardware = new (g_hardwareStorage) YahboomHardware();
     g_controller = new (g_controllerStorage) BalanceController();
-    g_estimator = new (g_estimatorStorage) LoadEstimator();
+    g_tuner = new (g_tunerStorage) GainTuner(B_CORRECTION);
     g_hardware->stop();
 }
 
@@ -234,34 +238,44 @@ extern "C" void balance_tick(void) {
     g_written = g_written + 1;
 }
 
-extern "C" int estimator_poll(float* a, float* b) {
-    if (g_estimator == nullptr) {
+// Give the tuner's gains to the controller, with the balance interrupt off so that
+// step() never sees half old and half new gains.
+static void useTunerGains() {
+    const CascadeGains gains = g_tuner->gains();
+    NVIC_DisableIRQ(EXTI15_10_IRQn);
+    g_controller->setAngleGains(gains.angle);
+    g_controller->setSpeedGains(gains.speed);
+    NVIC_EnableIRQ(EXTI15_10_IRQn);
+}
+
+extern "C" int tuner_poll(float* b, float* shake, float* sway) {
+    if (g_tuner == nullptr) {
         return 0;
     }
-
-    // Start over if it stopped balancing, or if the main loop was so slow that
-    // samples were overwritten: the estimator needs every one of them.
-    if (g_startOver || g_written - g_read >= BUFFER_SIZE) {
+    if (g_startOver) {
         g_startOver = false;
         g_read = g_written;
-        g_estimator->reset();
+        g_tuner->reset();
+        useTunerGains();
+    }
+    // The main loop was so slow that samples were overwritten: skip them.
+    if (g_written - g_read >= BUFFER_SIZE) {
+        g_read = g_written;
     }
 
     while (g_read != g_written) {
         keepMemoryOrder();
         const TickSample sample = g_samples[g_read % BUFFER_SIZE];
         g_read++;
-        g_estimator->addSample(sample.tiltDeg, sample.tiltRateDps, sample.duty,
-                               sample.leftCounts, sample.rightCounts);
+        if (g_tuner->addSample(sample.tiltDeg, sample.tiltRateDps, sample.duty,
+                               sample.leftCounts, sample.rightCounts)) {
+            useTunerGains();
+        }
     }
-    g_controller->setTargetSpeed(g_estimator->wiggleSpeed());
+    g_controller->setTargetSpeed(g_tuner->wiggleSpeed());
 
-    if (!g_estimator->done()) {
-        return 0;
-    }
-    if (!g_estimator->estimate(*a, *b)) {
-        g_estimator->reset();  // impossible answer, probably pushed: measure again
-        return 0;
-    }
-    return 1;
+    *b = g_tuner->b();
+    *shake = g_tuner->shake();
+    *sway = g_tuner->sway();
+    return g_tuner->wiggling() ? 0 : 1;
 }

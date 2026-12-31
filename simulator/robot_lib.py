@@ -92,6 +92,8 @@ class RobotController:
             "sim_start_measuring":  ([], None),
             "sim_is_measuring":     ([], i32),
             "sim_estimate_load":    ([fp, fp], i32),
+            "sim_start_tuning":     ([], None),
+            "sim_get_tuner":        ([fp, fp, ctypes.POINTER(i32)], None),
             "sim_network_gains":    ([f, f, ctypes.POINTER(PidGains), ctypes.POINTER(PidGains)], i32),
         }
         for name, (argtypes, restype) in signatures.items():
@@ -148,7 +150,7 @@ class RobotController:
         self._lib.sim_set_target_speed(speed_mps)
 
     def start_measuring(self):
-        """Wiggle for 4.5 s to find out what is standing on the robot."""
+        """Wiggle for 3.5 s to find out what is standing on the robot."""
         self._lib.sim_start_measuring()
 
     def is_measuring(self):
@@ -160,6 +162,16 @@ class RobotController:
         if not self._lib.sim_estimate_load(ctypes.byref(a), ctypes.byref(b)):
             return None
         return a.value, b.value
+
+    def start_tuning(self):
+        """Let the robot find its own gains (firmware/core/gain_tuner.h)."""
+        self._lib.sim_start_tuning()
+
+    def tuner(self):
+        """(b that the gains are for, shake, wiggling) of the gain tuner."""
+        b, shake, wiggling = ctypes.c_float(), ctypes.c_float(), ctypes.c_int32()
+        self._lib.sim_get_tuner(ctypes.byref(b), ctypes.byref(shake), ctypes.byref(wiggling))
+        return b.value, shake.value, wiggling.value == 1
 
     def network_gains(self, a, b):
         """Firmware gain network: (angle Gains, speed Gains), or None if it
