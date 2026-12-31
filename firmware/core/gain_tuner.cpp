@@ -12,7 +12,7 @@ constexpr float B_BARE = -189.0f;
 // about the last half second.
 constexpr float SHAKE_AVERAGING = 0.01f;
 
-constexpr float TOO_MUCH_SHAKE = 1.5f;  // [deg/s per tick]
+constexpr float TOO_MUCH_SHAKE = 2.0f;  // [deg/s per tick]
 constexpr float TOO_MUCH_SWAY = 1.0f;   // [cm in one second]
 
 // How long it has to last, without a break, before it measures. Sway needs longer:
