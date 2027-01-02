@@ -144,7 +144,7 @@ SIM_API void sim_step(void) {
     }
 }
 
-// Start wiggling to measure (a, b). Takes 3.5 s of balancing.
+// Start wiggling to measure b. Takes 3.5 s of balancing.
 SIM_API void sim_start_measuring(void) {
     g_estimator.reset();
     g_measuring = true;
@@ -155,8 +155,8 @@ SIM_API int32_t sim_is_measuring(void) {
 }
 
 // Returns 0 if there is no usable estimate (yet).
-SIM_API int32_t sim_estimate_load(float* a, float* b) {
-    return g_estimator.estimate(*a, *b) ? 1 : 0;
+SIM_API int32_t sim_estimate_load(float* b) {
+    return g_estimator.estimate(*b) ? 1 : 0;
 }
 
 SIM_API void sim_get_motor_pwm(float* left, float* right) {

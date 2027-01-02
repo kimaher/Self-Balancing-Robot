@@ -1,5 +1,5 @@
-// Works out (a, b) of  theta_ddot ~= a * theta + b * duty  from how the robot
-// moves, so gain_network.h can pick the gains for whatever is standing on it.
+// Works out b of  theta_ddot ~= a * theta + b * duty  from how the robot moves, so
+// gain_tuner.h can pick the gains for whatever is standing on it.
 //
 // Standing still teaches it nothing, so the robot has to wiggle a few cm back and
 // forth while it measures. One measurement:
@@ -8,13 +8,14 @@
 //         controller.setTargetSpeed(estimator.wiggleSpeed());
 //         controller.step(hw);
 //         estimator.addSample(...);
-//     estimator.estimate(a, b);
+//     estimator.estimate(b);
 //
 // How: for each 60 ms stretch of time it writes down one equation,
-//     change in tilt rate / 60 ms = a * tilt + b * duty
+//     change in tilt rate / 60 ms = b * duty + tilt term
 //                                   + c * wheel speed + d * friction + e
 // and then finds the five numbers that fit all the equations best (least squares).
-// Only a and b are wanted, but without the other three a and b come out wrong:
+// Only b is wanted, but without the other four it comes out wrong:
+//     tilt: a leaning robot tips further by itself
 //     c: a spinning motor pushes less       d: friction changes sign with direction
 //     e: "upright" is not exactly 0 deg
 //
@@ -42,10 +43,10 @@ public:
     // Target speed that makes the robot wiggle, 0 when done [m/s].
     float wiggleSpeed() const;
 
-    // The best (a, b) so far, in the units gain_network.h wants. Returns false and
-    // leaves them alone if there is too little data or the answer is impossible,
+    // The best b so far, in the units gain_network.h wants. Returns false and
+    // leaves it alone if there is too little data or the answer is impossible,
     // usually because the robot was pushed: then measure again.
-    bool estimate(float& a, float& b) const;
+    bool estimate(float& b) const;
 
 private:
     static constexpr int WINDOW = 12;  // ticks in one equation (60 ms)

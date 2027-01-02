@@ -84,7 +84,7 @@ void BalanceController::stepCalibrating(const ImuData& imu, RobotHardware& hw) {
     stopMotors(hw);
 
     gyroSumDps_ += imu.gyroY_dps; // adds up the gyro rate (deg/s) to the sum of gyro rates for calibration. The true rate is 0, so the average of this sum will be the bias.
-    accelSumDeg_ += accelPitchDeg(imu.accelX_g, imu.accelZ_g); // adds up the accelerometer pitch angle (deg) to the sum of angles for calibration. The true angle is 0, so the average of this sum will be the bias.
+    accelSumDeg_ += accelPitchDeg(imu.accelX_g, imu.accelZ_g); // adds up the accelerometer pitch angle (deg) to the sum of angles for calibration. The average is where the filter starts.
     calibrationSamples_++;
 
     if (calibrationSamples_ >= config::GYRO_CAL_SAMPLES) {

@@ -1,7 +1,7 @@
 // Spin-up test: how fast the motors spin, and how quickly they get there.
 //
 // WHEELS OFF THE GROUND, battery charged. Each press of KEY1 runs both motors
-// at a constant count for 0.6 s, then shows for each wheel:
+// at a constant count for 1.4 s, then shows for each wheel:
 //     top speed [rad/s] and spin-up time [ms]
 // Let the wheels stop before the next press. The next press uses a higher count.
 //
@@ -14,7 +14,7 @@
 #include "AllHeader.h"  // from the Yahboom kit
 
 #define START_COUNTS     2300   // first level
-#define STEP_COUNTS       300   // 1700, 2000, 2300, 2600, then 1700 again
+#define STEP_COUNTS       300   // 2300, 2600, then 2300 again
 #define MAX_COUNTS       2600
 
 #define SPINUP_MS         800   // long enough to reach top speed
@@ -113,7 +113,8 @@ void spinup_test(void)
 //   the motors' own rotors, which turn 30 times faster than the wheels.
 // - The right wheel is about 7% slower than the left.
 //
-// How they became the values in simulator/physics.py:
+// The first values they gave simulator/physics.py (since tuned to 0.515 and 27, so
+// that the sim moves like the real robot):
 //   stall_torque  = 0.47 * (2 * 2600 / 2880 - 1) = 0.38 N m per motor
 //                   0.47 is a reseller's figure for this motor, not measured.
 //   no_load_speed = 30 rad/s. The sim also subtracts a little friction, so this

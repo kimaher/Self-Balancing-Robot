@@ -26,7 +26,7 @@ constexpr float RESTART_TILT_DEG = 5.0f;        // re-arm once held within this.
 constexpr uint32_t RESTART_HOLD_TICKS = 100;    // ...for 0.5 s
 
 // ---- Mechanics ----
-constexpr float WHEEL_RADIUS_M = 0.0335f;  // 65 mm wheel (assumed, measure)
+constexpr float WHEEL_RADIUS_M = 0.0335f;  // 67 mm wheel
 
 // 11-line encoder x4 quadrature x 30:1 gearbox = 1320 counts per wheel rev.
 constexpr float ENCODER_COUNTS_PER_REV = 11.0f * 4.0f * 30.0f;
@@ -40,10 +40,11 @@ constexpr float ANGLE_INTEGRAL_LIMIT = 0.3f;  // duty
 constexpr float SPEED_INTEGRAL_LIMIT = 6.0f;  // deg
 
 // ---- Gains ----
-// Starting point from LQR (simulator/lqr_design.py), checked in simulation.
+// For the robot with nothing on it. They started from LQR (simulator/lqr_design.py) and
+// were then tuned by hand. On the robot, the gain tuner replaces them straight away.
 
 // Angle loop: deg -> duty. D term uses the gyro rate directly.
-// Kd above ~0.005 makes the duty chatter at 100 Hz (loop-rate limit).
+// With nothing on top, a Kd around 0.01 makes the robot buzz. Heavier loads can take more.
 constexpr float ANGLE_KP = 0.178f;
 constexpr float ANGLE_KI = 0.0f;
 constexpr float ANGLE_KD = 0.0042f;

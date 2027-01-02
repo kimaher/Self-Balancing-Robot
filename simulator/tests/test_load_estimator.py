@@ -1,6 +1,6 @@
 """
-Does the robot find the right (a, b), and are the gains it then picks as good as
-with the true (a, b)? Uses the firmware's own estimator (firmware/core/load_estimator.cpp).
+Does the robot find the right b, and are the gains it then picks as good as with
+the true (a, b)? Uses the firmware's own estimator (firmware/core/load_estimator.cpp).
 
 Run: python tests/test_load_estimator.py
 """
@@ -29,12 +29,18 @@ LOADS = {
     "bottle": (1.55, 0.30),
 }
 
-# The robot doesn't know its load yet when it starts measuring, so it uses the phone's.
+# Used while measuring: the phone's, which balance every load here.
+# test_works_with_the_wrong_gains tries others.
 START_GAINS = (0.2715, 0.0073, 17.5, 9.8)
 
 
+def typical_a(b):
+    """Same line as typicalA() in firmware/core/gain_tuner.cpp."""
+    return min(23.0 - 0.5 * b, 76.0)
+
+
 def measure(robot, noise=None, seed=1, gains=START_GAINS, push=0.0):
-    """Let this robot balance, wiggle and estimate. Returns (a, b) or None, and how
+    """Let this robot balance, wiggle and estimate. Returns b or None, and how
     far it moved while measuring [cm]."""
     sim = Simulation(seed=seed, initial_tilt_deg=1.0)
     sim.params = robot
@@ -72,14 +78,13 @@ def measure_until_usable(robot, noise, seed):
     return None
 
 
-def check_estimate(name, estimate, robot, a_limit, b_limit):
-    """The limits are fractions, e.g. 0.2 = at most 20% off."""
+def check_estimate(name, estimate, robot, limit):
+    """The limit is a fraction, e.g. 0.2 = at most 20% off."""
     assert estimate is not None, f"{name}: no estimate"
-    a, b = estimate
-    true_a, true_b = plant_ab(robot)
-    print(f"    {name:32} a {a:6.1f} (true {true_a:5.1f})   b {b:7.1f} (true {true_b:6.1f})")
-    assert abs(a / true_a - 1) < a_limit, f"{name}: a is {a:.1f}, should be {true_a:.1f}"
-    assert abs(b / true_b - 1) < b_limit, f"{name}: b is {b:.1f}, should be {true_b:.1f}"
+    true_b = plant_ab(robot)[1]
+    print(f"    {name:32} b {estimate:7.1f} (true {true_b:6.1f})")
+    assert abs(estimate / true_b - 1) < limit, \
+        f"{name}: b is {estimate:.1f}, should be {true_b:.1f}"
 
 
 def test_finds_every_load():
@@ -87,7 +92,7 @@ def test_finds_every_load():
         robot = add_payload(RobotParams(), *load)
         for seed in (1, 2, 3):
             estimate, travel_cm = measure(robot, seed=seed)
-            check_estimate(name, estimate, robot, 0.3, 0.2)
+            check_estimate(name, estimate, robot, 0.2)
             assert travel_cm < 20, f"{name}: moved {travel_cm:.0f} cm"
 
 
@@ -99,7 +104,7 @@ def test_works_with_the_wrong_gains():
         robot = add_payload(RobotParams(), *load)
         for gains_name, gains in (("bare", bare), ("bottle", bottle)):
             estimate, _ = measure(robot, gains=gains)
-            check_estimate(f"{name} with {gains_name} gains", estimate, robot, 0.3, 0.2)
+            check_estimate(f"{name} with {gains_name} gains", estimate, robot, 0.2)
 
 
 def test_works_when_the_robot_is_not_like_the_sim():
@@ -109,7 +114,7 @@ def test_works_when_the_robot_is_not_like_the_sim():
         for seed in range(8):
             robot, noise = randomised_plant(rng, *load)
             estimate = measure_until_usable(robot, noise, seed)
-            check_estimate(f"{name}, robot {seed}", estimate, robot, 0.4, 0.25)
+            check_estimate(f"{name}, robot {seed}", estimate, robot, 0.25)
 
 
 def test_push_while_measuring():
@@ -121,7 +126,7 @@ def test_push_while_measuring():
             if estimate is None:
                 print(f"    {name}, {push:+.1f} N push: rejected")
             else:
-                check_estimate(f"{name}, {push:+.1f} N push", estimate, robot, 0.4, 0.25)
+                check_estimate(f"{name}, {push:+.1f} N push", estimate, robot, 0.25)
 
 
 def test_gains_are_as_good_as_with_the_true_a_b():
@@ -136,7 +141,7 @@ def test_gains_are_as_good_as_with_the_true_a_b():
             robot, noise = randomised_plant(rng, *load)
             estimate = measure_until_usable(robot, noise, seed)
             assert estimate is not None, f"{name}, robot {seed}: no estimate"
-            for ab, gains in ((estimate, gains_from_estimate),
+            for ab, gains in (((typical_a(estimate), estimate), gains_from_estimate),
                               (plant_ab(robot), gains_from_truth)):
                 angle, speed = controller.network_gains(*ab)
                 gains.append([angle.kp, angle.kd, speed.kp, speed.ki])

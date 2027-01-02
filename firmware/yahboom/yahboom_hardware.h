@@ -14,11 +14,11 @@ void balance_init(void);
 void balance_tick(void);
  
 // Call from the while(1) loop in main(), at least every 0.3 s. If the robot
-// shakes for 4 s or sways for 8 s, it wiggles for 3.5 s to measure what is standing on it and
-// uses the gains for that (see gain_tuner.h) instead of the ones in config.h.
+// shakes for 4 s or sways for 8 s, it wiggles for 3.5 s to measure what is standing on
+// it and uses the gains for that (see gain_tuner.h). The gains in config.h aren't used.
 // Returns 0 while it is wiggling, otherwise 1.
-// b: what the gains are for. shake: how much it shakes, above 1.5 is too much.
-// sway: how far the wheels rolled in the last second [cm], above 2 is too much. It is
+// b: what the gains are for. shake: how much it shakes, above 2 is too much.
+// sway: how far the wheels rolled in the last second [cm], above 1 is too much. It is
 // updated once a second and stands still during the wiggle.
 int tuner_poll(float* b, float* shake, float* sway);
  

@@ -91,7 +91,7 @@ class RobotController:
             "sim_set_target_speed": ([f], None),
             "sim_start_measuring":  ([], None),
             "sim_is_measuring":     ([], i32),
-            "sim_estimate_load":    ([fp, fp], i32),
+            "sim_estimate_load":    ([fp], i32),
             "sim_start_tuning":     ([], None),
             "sim_get_tuner":        ([fp, fp, ctypes.POINTER(i32)], None),
             "sim_network_gains":    ([f, f, ctypes.POINTER(PidGains), ctypes.POINTER(PidGains)], i32),
@@ -157,11 +157,11 @@ class RobotController:
         return self._lib.sim_is_measuring() == 1
 
     def estimate_load(self):
-        """The firmware's estimate of (a, b), or None if it has none."""
-        a, b = ctypes.c_float(), ctypes.c_float()
-        if not self._lib.sim_estimate_load(ctypes.byref(a), ctypes.byref(b)):
+        """The firmware's estimate of b, or None if it has none."""
+        b = ctypes.c_float()
+        if not self._lib.sim_estimate_load(ctypes.byref(b)):
             return None
-        return a.value, b.value
+        return b.value
 
     def start_tuning(self):
         """Let the robot find its own gains (firmware/core/gain_tuner.h)."""

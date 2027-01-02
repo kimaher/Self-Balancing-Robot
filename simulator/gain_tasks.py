@@ -114,7 +114,7 @@ class Tasks:
     """runs_per_payload consecutive rows per payload."""
     plants: np.ndarray
     scenarios: np.ndarray
-    ab: np.ndarray          # what the robot's estimator reports, per run
+    ab: np.ndarray          # what the gains are picked from: slightly wrong, per run
     robots: list            # RobotParams per run (for the oracle LQR)
     runs_per_payload: int
 
@@ -122,7 +122,7 @@ class Tasks:
 def make_tasks(rng, split, payloads, runs, random_fraction=0.0, ab_error=0.0,
                noise=NoiseParams()):
     """random_fraction of each payload's runs use a randomised robot, the rest
-    are exactly physics.py. ab_error: relative std of the (a, b) estimate."""
+    are exactly physics.py. ab_error: relative std of the error in (a, b)."""
     plants = []
     robots = []
     true_ab = []
@@ -145,7 +145,7 @@ def make_tasks(rng, split, payloads, runs, random_fraction=0.0, ab_error=0.0,
             true_ab.append(plant_ab(robot))
             plants.append(plant_row(robot, robot_noise))
 
-    # The robot only has an estimate of (a, b), so make each value slightly wrong.
+    # The robot never knows (a, b) exactly, so make each value slightly wrong.
     n = len(true_ab)
     errors = ab_error * rng.standard_normal((n, 2))
     estimated_ab = []

@@ -16,7 +16,7 @@ constexpr float TOO_MUCH_SHAKE = 2.0f;  // [deg/s per tick]
 constexpr float TOO_MUCH_SWAY = 1.0f;   // [cm in one second]
 
 // How long it has to last, without a break, before it measures. Sway needs longer:
-// after a push the robot can roll for 5 s before it is back.
+// after a light push the robot can roll for 5 s before it is back.
 constexpr uint32_t SHAKE_SECONDS = 4;
 constexpr uint32_t SWAY_SECONDS = 8;
 
@@ -25,8 +25,8 @@ constexpr uint32_t TICKS_PER_SECOND = 200;
 constexpr float CM_PER_COUNT =
     100.0f * 2.0f * config::PI * config::WHEEL_RADIUS_M / config::ENCODER_COUNTS_PER_REV;
 
-// The a that loads with this b usually have. The measured a is less accurate, and the
-// gains hardly depend on it. The line fits 800 loads in the sim.
+// The gain network also wants a. Only b is measured, so this gives the a that loads with
+// this b usually have. The gains hardly depend on it. The line fits 800 loads in the sim.
 float typicalA(float b) {
     const float a = 23.0f - 0.5f * b;
     return a < 76.0f ? a : 76.0f;
@@ -119,9 +119,8 @@ bool GainTuner::measure(float tiltDeg, float tiltRateDps, float duty,
     }
     startWatching();
 
-    float a;
     float b;
-    if (!estimator_.estimate(a, b)) {
+    if (!estimator_.estimate(b)) {
         return false;  // impossible answer: keep these gains, and try again if needed
     }
     setB(b);

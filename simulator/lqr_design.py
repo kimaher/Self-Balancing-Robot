@@ -5,8 +5,8 @@ With target speed 0 the cascade is full-state feedback:
     duty = angle_kp*theta + angle_kd*theta_rate
            + angle_kp*speed_kp * v + angle_kp*speed_ki * x
 so angle_kp = kth, angle_kd = kw, speed_kp = kv/kth, speed_ki = kx/kth.
-Ignores the slower outer loop and speed filter; results were rounded and
-checked in the full simulation.
+Ignores the slower outer loop, the speed filter and the motor delay, so this is only
+a starting point: the gains in config.h were tuned further.
 """
 
 import math

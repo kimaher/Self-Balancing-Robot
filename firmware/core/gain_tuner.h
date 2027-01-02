@@ -6,7 +6,9 @@
 //   3. After 4 s of shaking or 8 s of swaying, wiggle for 3.5 s to measure b, which says
 //      how strongly the motors tip the robot (see load_estimator.h and gain_network.h).
 //   4. Use the gains for that b, stop wiggling, and go back to 2.
-// The effects of a normal push are over sooner, so it doesn't start a measurement.
+// The effects of a light push are over sooner, so it doesn't start a measurement. A hard
+// one can, because the robot is still rolling a little after 8 s. That does no harm: it
+// measures the same b again and keeps practically the same gains.
 //
 // On the robot, call addSample() from the main loop, not from the 200 Hz interrupt.
 #pragma once

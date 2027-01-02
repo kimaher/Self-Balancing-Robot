@@ -1,5 +1,5 @@
-// Hardware interface used by the controller. Implemented by SimHardware
-// (sim_bridge.cpp) and Stm32Hardware (stm32_hardware.cpp).
+// Hardware interface used by the controller. Implemented by YahboomHardware
+// (yahboom_hardware.cpp), SimHardware (sim_bridge.cpp) and RolloutHardware (batch_sim.cpp).
 //
 // Axis convention (implementations remap their sensors to match):
 //   X forward, Y left, Z up. Pitch is positive leaning forward, so

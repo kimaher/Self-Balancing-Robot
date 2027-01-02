@@ -2,21 +2,21 @@
 // for the current payload. Trained by simulator/train_gain_network.py.
 //
 // Input: (a, b) of  theta_ddot ~= a * theta + b * duty  near standstill, in
-//   a [rad/s^2 per rad]   > 0, robot alone ~= 239
-//   b [rad/s^2 per duty]  < 0, robot alone ~= -1246 (+duty tips it backwards)
-// If the estimator works in degrees, a is unchanged and b must be * pi/180.
+//   a [rad/s^2 per rad]   > 0, robot alone ~= 78
+//   b [rad/s^2 per duty]  < 0, robot alone ~= -195 (+duty tips it backwards)
+// Only b is measured. gain_tuner.cpp works out the a that usually goes with it.
 //
 // Cost: 60 multiply-adds and 12 tanhf, no heap, ~280 bytes of const data.
-// Fine in software floating point at 10 Hz in a low-priority task.
+// Fine in software floating point, but call it from the main loop, not the interrupt.
 //
-// Threading: compute here in the slow task, then copy the result into the
-// controller with the control tick locked out, so it never sees mixed gains:
+// Compute the gains in the main loop, then copy them into the controller with the
+// balance interrupt off, so it never sees mixed gains (see yahboom_hardware.cpp):
 //     CascadeGains g;
 //     if (networkGains(a, b, g)) {
-//         taskENTER_CRITICAL();           // or mask the 200 Hz interrupt
+//         NVIC_DisableIRQ(EXTI15_10_IRQn);
 //         controller.setAngleGains(g.angle);
 //         controller.setSpeedGains(g.speed);
-//         taskEXIT_CRITICAL();
+//         NVIC_EnableIRQ(EXTI15_10_IRQn);
 //     }
 #pragma once
 

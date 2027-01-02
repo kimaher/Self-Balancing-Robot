@@ -16,10 +16,6 @@ constexpr uint32_t SKIP_SAMPLES = 100;  // 0.5 s to get the wiggle going
 constexpr uint32_t MEASURE_SAMPLES = 600;  // 3 s
 constexpr uint32_t MIN_SAMPLES = 200;      // 1 s before the first estimate
 
-// No load in the sim gives an a above 110. Higher means somebody pushed the robot.
-constexpr float MAX_A = 1150.0f;
-
-// Quicker changes of direction give a worse a.
 constexpr float WIGGLE_SPEED_MPS = 0.12f;
 constexpr uint32_t WIGGLE_TICKS = 54;  // change direction every 0.27 s
 
@@ -122,7 +118,7 @@ void LoadEstimator::addEquation() {
     // -1 or 1 for the direction, but changing smoothly through 0.
     const float friction = tanhf(radPerSecond / 0.3f);
 
-    const float inputs[UNKNOWNS] = {tilt, duty, turnsPerSecond, friction, 1.0f};
+    const float inputs[UNKNOWNS] = {duty, tilt, turnsPerSecond, friction, 1.0f};
     const float answer = (newest.tiltRate - oldest.tiltRate) / seconds;
 
     for (int row = 0; row < UNKNOWNS; row++) {
@@ -135,7 +131,7 @@ void LoadEstimator::addEquation() {
 
 // Least squares says the best fit solves  inputSums * unknowns = answerSums:
 // five equations with five unknowns, solved the way you would by hand.
-bool LoadEstimator::estimate(float& a, float& b) const {
+bool LoadEstimator::estimate(float& b) const {
     if (samples_ < SKIP_SAMPLES + MIN_SAMPLES) {
         return false;
     }
@@ -151,7 +147,7 @@ bool LoadEstimator::estimate(float& a, float& b) const {
 
     // Subtract multiples of each row from the rows above it until every row
     // only has the unknowns up to its own number. Going from the last unknown to
-    // the first leaves a (unknown 0) alone in row 0.
+    // the first leaves b (unknown 0) alone in row 0.
     for (int pivot = UNKNOWNS - 1; pivot > 0; pivot--) { // this solves a 5 variable system of linear equations.
         if (!(table[pivot][pivot] > 0.0f)) {
             return false;  // e.g. the wheels never moved
@@ -168,15 +164,12 @@ bool LoadEstimator::estimate(float& a, float& b) const {
         return false;
     }
 
-    const float newA = table[0][UNKNOWNS] / table[0][0];
-    const float newB = (table[1][UNKNOWNS] - table[1][0] * newA) / table[1][1];
+    const float newB = table[0][UNKNOWNS] / table[0][0];
 
-    // Tipping over must speed itself up, and driving forward must tip it back.
-    // Written so that NaN fails too.
-    if (!(newA > 0.0f && newA < MAX_A && newB < 0.0f)) {
+    // Driving forward must tip it back. Written so that NaN fails too.
+    if (!(newB < 0.0f)) {
         return false;
     }
-    a = newA;
     b = newB;
     return true;
 }
