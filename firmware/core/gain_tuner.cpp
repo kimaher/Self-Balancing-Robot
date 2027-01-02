@@ -34,7 +34,7 @@ float typicalA(float b) {
 
 }  // namespace
 
-GainTuner::GainTuner(float bCorrection) : bCorrection_(bCorrection) {
+GainTuner::GainTuner() {
     reset();
 }
 
@@ -124,7 +124,7 @@ bool GainTuner::measure(float tiltDeg, float tiltRateDps, float duty,
     if (!estimator_.estimate(a, b)) {
         return false;  // impossible answer: keep these gains, and try again if needed
     }
-    setB(b * bCorrection_);
+    setB(b);
     return true;
 }
 

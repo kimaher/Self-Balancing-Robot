@@ -40,7 +40,7 @@ static SimHardware g_hardware;
 static BalanceController g_controller;
 static LoadEstimator g_estimator;
 static bool g_measuring = false;
-static GainTuner g_tuner(1.0f);
+static GainTuner g_tuner;
 static bool g_tuning = false;
 
 struct SimConstants {

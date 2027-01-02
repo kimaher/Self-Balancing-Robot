@@ -189,10 +189,6 @@ volatile uint32_t g_written = 0;      // samples saved so far, only the interrup
 uint32_t g_read = 0;                  // samples used so far, only the main loop changes it
 volatile bool g_startOver = true;     // it isn't balancing, so there is nothing to measure
 
-// On the real robot the wiggle measures b a bit too close to 0: about -170 for the bare
-// robot, but the gains for -189 are the ones that worked best.
-constexpr float B_CORRECTION = 1.0f;
-
 // Stops the compiler from moving memory reads and writes past this point.
 inline void keepMemoryOrder() {
     __asm volatile("" ::: "memory");
@@ -206,7 +202,7 @@ ControllerTelemetry g_telemetry;
 extern "C" void balance_init(void) {
     g_hardware = new (g_hardwareStorage) YahboomHardware();
     g_controller = new (g_controllerStorage) BalanceController();
-    g_tuner = new (g_tunerStorage) GainTuner(B_CORRECTION);
+    g_tuner = new (g_tunerStorage) GainTuner();
     g_hardware->stop();
 }
 

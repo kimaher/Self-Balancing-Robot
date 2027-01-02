@@ -18,8 +18,7 @@
 
 class GainTuner {
 public:
-    // The measured b is multiplied by this. 1 = use it as it is.
-    explicit GainTuner(float bCorrection);
+    GainTuner();
 
     // Start again from step 1. Call this whenever the robot isn't balancing.
     void reset();
@@ -47,7 +46,6 @@ private:
 
     LoadEstimator estimator_;
     CascadeGains gains_;
-    float bCorrection_;
     float b_;
     bool wiggling_;
 
